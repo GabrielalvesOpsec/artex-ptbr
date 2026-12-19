@@ -72,11 +72,10 @@ test("legacy, invalid and non-JSON failures preserve useful fallback messages", 
   await assert.rejects(http("/example"), /GET \/example: 502/);
 });
 
-test("unauthorized requests still clear authentication and return to sign-in", async () => {
-  const { http, location, removed, document } = client({ ok: false, status: 401 });
+test("unauthorized requests clear legacy storage, call logout, and return to sign-in", async () => {
+  const { http, location, removed } = client({ ok: false, status: 401 });
   await assert.rejects(http("/private"), (error) => error.code === "unauthorized");
   assert.deepEqual(removed, ["artex_token"]);
-  assert.equal(document.cookie, "artex_token=; path=/; max-age=0");
   assert.equal(location.href, "/login");
 });
 

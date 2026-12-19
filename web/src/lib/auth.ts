@@ -1,5 +1,7 @@
-const TOKEN_KEY = "artex_token";
-const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 天（秒）
+// Browser session helpers. The admin JWT lives in an HttpOnly cookie set by the
+// Go backend; JavaScript never reads or stores it. Only a legacy localStorage
+// entry from older releases is cleaned up on logout/upgrade.
+const LEGACY_TOKEN_KEY = "artex_token";
 
 export interface CurrentUser {
   id: string;
@@ -10,37 +12,52 @@ export interface CurrentUser {
   role: string;
 }
 
+const SINGLE_USER: CurrentUser = {
+  id: "1",
+  name: "ARTEX",
+  username: "ARTEX",
+  email: "",
+  avatar: "",
+  role: "operator",
+};
+
 export const auth = {
-  getToken(): string | null {
-    if (typeof window === "undefined") return null;
-    // Mock demo：无真实登录，返回一个假 token 让路由守卫放行、直接进主界面。
-    return localStorage.getItem(TOKEN_KEY) ?? (process.env.NEXT_PUBLIC_MOCK === "1" ? "mock-demo" : null);
-  },
-
-  setToken(token: string): void {
-    localStorage.setItem(TOKEN_KEY, token);
-    // 同步写 cookie，供 Next.js middleware 服务端读取
-    document.cookie = `${TOKEN_KEY}=${encodeURIComponent(token)}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
-  },
-
-  clearToken(): void {
-    localStorage.removeItem(TOKEN_KEY);
-    document.cookie = `${TOKEN_KEY}=; path=/; max-age=0`;
-  },
-
-  // 从 JWT payload 的 sub 字段解析当前用户，仅用于展示，不做签名验证。
-  getCurrentUser(): CurrentUser | null {
-    const token = this.getToken();
-    if (!token) return null;
+  async isAuthenticated(): Promise<boolean> {
+    if (process.env.NEXT_PUBLIC_MOCK === "1") return true;
     try {
-      const parts = token.split(".");
-      if (parts.length !== 3) return null;
-      // base64url → base64
-      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-      const username: string = payload.sub ?? "ARTEX";
-      return { id: "1", name: username, username, email: "", avatar: "", role: "operator" };
+      const response = await fetch("/api/auth/session", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) return false;
+      const payload = (await response.json()) as { authenticated?: boolean };
+      return payload.authenticated === true;
     } catch {
-      return null;
+      return false;
     }
+  },
+
+  // Clears the server-side HttpOnly cookie (and any legacy JS-readable token).
+  async logout(): Promise<void> {
+    this.clearLegacyToken();
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+      });
+    } catch {
+      // Navigation still proceeds; an unreachable server will reject requests.
+    }
+  },
+
+  clearLegacyToken(): void {
+    if (typeof window !== "undefined") localStorage.removeItem(LEGACY_TOKEN_KEY);
+  },
+
+  // The deployment is single-user; keep the account label stable without
+  // decoding a token that is no longer available to JavaScript.
+  getCurrentUser(): CurrentUser {
+    return SINGLE_USER;
   },
 };

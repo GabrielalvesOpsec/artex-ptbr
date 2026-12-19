@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -80,5 +81,75 @@ func TestValidatePassword(t *testing.T) {
 				t.Fatalf("validatePassword(%q)=%q, wantErr=%v", tc.pw, got, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestAuthCookieHardeningAndQueryTokenRejection(t *testing.T) {
+	key := []byte("test-only-signing-key-32-characters")
+	tok, err := signJWT(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verifyJWT(tok, key) {
+		t.Fatal("freshly signed token must verify")
+	}
+	if verifyJWT(tok, []byte("different-key-that-is-32-bytes-long")) {
+		t.Fatal("token verified with wrong key")
+	}
+
+	// Query-string tokens leak via logs and Referer and must never authenticate.
+	r := httptest.NewRequest("GET", "/api/tasks?token="+tok, nil)
+	if got := extractToken(r); got != "" {
+		t.Fatalf("query token accepted: %q", got)
+	}
+	r.AddCookie(&http.Cookie{Name: authCookieName, Value: tok})
+	if got := extractToken(r); got != tok {
+		t.Fatalf("cookie token not extracted: %q", got)
+	}
+	r = httptest.NewRequest("GET", "/api/tasks", nil)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	if got := extractToken(r); got != tok {
+		t.Fatalf("bearer token not extracted: %q", got)
+	}
+
+	w := httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "https://artex.example/api/auth/login", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
+	setAuthCookie(w, r, tok)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("cookies = %d, want 1", len(cookies))
+	}
+	c := cookies[0]
+	if c.Name != authCookieName || c.Value != tok || !c.HttpOnly || !c.Secure ||
+		c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.MaxAge != int(jwtTTL.Seconds()) {
+		t.Fatalf("unexpected auth cookie: %+v", c)
+	}
+
+	// Local plain-HTTP use must still receive the cookie (without Secure), or
+	// the default loopback deployment could never log in.
+	w = httptest.NewRecorder()
+	setAuthCookie(w, httptest.NewRequest("POST", "http://127.0.0.1:8787/api/auth/login", nil), tok)
+	if c := w.Result().Cookies()[0]; c.Secure || !c.HttpOnly {
+		t.Fatalf("plain-HTTP cookie flags: %+v", c)
+	}
+
+	s := &Server{jwtKey: key}
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("GET", "/api/auth/session", nil)
+	r.AddCookie(&http.Cookie{Name: authCookieName, Value: tok})
+	s.authSession(w, r)
+	var session struct {
+		Authenticated bool `json:"authenticated"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &session); err != nil || !session.Authenticated {
+		t.Fatalf("authSession = %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+
+	w = httptest.NewRecorder()
+	s.authLogout(w, httptest.NewRequest("POST", "/api/auth/logout", nil))
+	cleared := w.Result().Cookies()
+	if len(cleared) != 1 || cleared[0].Name != authCookieName || cleared[0].MaxAge >= 0 || !cleared[0].HttpOnly {
+		t.Fatalf("logout cookie not cleared securely: %+v", cleared)
 	}
 }

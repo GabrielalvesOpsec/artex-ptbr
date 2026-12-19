@@ -27,11 +27,12 @@ function client(fetch) {
   return exports.api;
 }
 
-test("version queries carry the admin token and request fresh results after restart", async () => {
+test("version queries rely on the HttpOnly session cookie and request fresh results after restart", async () => {
   const versions = ["v1.0.0", "v1.0.1"];
   const api = client(async (url, init) => {
     assert.equal(url, "/api/version");
-    assert.equal(init.headers.Authorization, "Bearer test-admin-token");
+    assert.equal(init.headers.Authorization, undefined);
+    assert.equal(init.credentials, "same-origin");
     assert.equal(init.cache, "no-store");
     return { ok: true, status: 200, json: async () => ({ version: versions.shift() }) };
   });

@@ -47,7 +47,8 @@ test("expired Basic gate reloads the current tab and preserves the admin session
   const c = client(async () => gateFailure());
   await assert.rejects(c.http("/version"), /访问验证已过期/);
   assert.equal(c.state.reloads, 1);
-  assert.equal(c.state.requests[0][1].headers.Authorization, "Bearer original-admin-token");
+  assert.equal(c.state.requests[0][1].headers.Authorization, undefined);
+  assert.equal(c.state.requests[0][1].credentials, "same-origin");
   assertSessionPreserved(c);
 });
 
@@ -80,7 +81,7 @@ test("a late admin 401 cannot clear the token once gate recovery has started", a
   assertSessionPreserved(c);
 });
 
-test("an ordinary expired admin JWT still clears the login and opens /login", async () => {
+test("an ordinary expired admin JWT clears the server cookie and opens /login", async () => {
   const c = client(async () => new Response('{"error":"token 无效或已过期"}', { status: 401 }));
   await assert.rejects(c.http("/version"), (error) => {
     assert.equal(error.name, "ApiError");
@@ -91,6 +92,7 @@ test("an ordinary expired admin JWT still clears the login and opens /login", as
   assert.equal(c.state.token, null);
   assert.equal(c.location.href, "/login");
   assert.equal(c.state.reloads, 0);
+  assert.ok(c.state.requests.some(([url, init]) => url === "/api/auth/logout" && init.method === "POST"));
 });
 
 test("business errors do not trigger gate recovery", async () => {
@@ -146,9 +148,18 @@ test("ordinary SSE disconnects and network errors do not reload the page", async
   }
 });
 
-test("a fresh document resumes API requests with the original admin token", async () => {
+test("a fresh document authenticates with the HttpOnly cookie, never a Bearer header", async () => {
   const c = client(async () => new Response('{"version":"test"}'));
   assert.equal((await c.api.version()).version, "test");
-  assert.equal(c.state.requests[0][1].headers.Authorization, "Bearer original-admin-token");
+  assert.equal(c.state.requests[0][1].headers.Authorization, undefined);
+  assert.equal(c.state.requests[0][1].credentials, "same-origin");
   assert.equal(c.state.reloads, 0);
+});
+
+test("SSE URLs never embed tokens in the query string", () => {
+  const c = client(async () => new Response("{}"));
+  const source = c.openSSE("/api/logs/stream?since=0");
+  assert.equal(source.url, "/api/logs/stream?since=0");
+  assert.equal(source.options.withCredentials, true);
+  assert.equal(c.sseUrl("/api/logs/stream"), "/api/logs/stream");
 });

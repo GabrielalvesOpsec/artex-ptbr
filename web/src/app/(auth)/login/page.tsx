@@ -43,22 +43,27 @@ export default function LoginPage() {
   }, [termsOpen]);
 
   useEffect(() => {
-    // 已登录直接进主界面（静态导出下无 middleware 代劳这层跳转）。
-    const token = auth.getToken();
-    if (token) {
-      // localStorage 可能仍有凭据但 cookie 已丢失。先同步，再发起全新请求，
-      // 避免服务端守卫或路由缓存把跳转送回仍处于 checking 状态的登录页。
-      auth.setToken(token);
-      window.location.replace("/function/tasks");
-      return;
-    }
-    api
-      .authStatus()
-      .then(({ initialized }) => {
-        if (!initialized) router.replace("/setup");
-      })
-      .catch(() => setError("auth.backendUnavailable"))
-      .finally(() => setChecking(false));
+    let cancelled = false;
+    (async () => {
+      // 已登录直接进主界面（静态导出下无 middleware 代劳这层跳转）。
+      if (await auth.isAuthenticated()) {
+        if (!cancelled) window.location.replace("/function/tasks");
+        return;
+      }
+      // 清掉可能已过期的旧 cookie，避免 proxy 反复把登录页送回主界面。
+      await auth.logout();
+      try {
+        const { initialized } = await api.authStatus();
+        if (!cancelled && !initialized) router.replace("/setup");
+      } catch {
+        if (!cancelled) setError("auth.backendUnavailable");
+      } finally {
+        if (!cancelled) setChecking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -70,8 +75,7 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.login("ARTEX", password);
-      auth.setToken(token);
+      await api.login("ARTEX", password);
       window.location.replace("/function/tasks");
     } catch {
       setError("auth.invalidCredentials");

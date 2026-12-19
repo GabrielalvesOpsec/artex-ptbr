@@ -153,20 +153,17 @@ export function downloadFilename(contentDisposition: string, fallback: string): 
   return (legacy?.[1] ?? legacy?.[2] ?? fallback).trim() || fallback;
 }
 
-function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("artex_token");
-}
-
 let basicAuthReloading = false;
 let basicAuthProbe: Promise<void> | null = null;
 
 // Renew the outer gate through a page navigation, where the browser can send
-// Basic credentials without replacing an API request's Bearer authorization.
-// Keep the admin token and collapse concurrent failures into one reload.
+// Basic credentials without disturbing the HttpOnly admin session cookie.
+// Collapse concurrent failures into one reload.
 export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   if (basicAuthReloading) throw new Error("访问验证已过期，正在重新验证");
-  const response = await fetch(input, init);
+  // Authentication rides in the HttpOnly session cookie, sent automatically
+  // for same-origin API requests; tokens are never exposed to JavaScript.
+  const response = await fetch(input, { ...init, credentials: init?.credentials ?? "same-origin" });
   if (basicAuthReloading) throw new Error("访问验证已过期，正在重新验证");
   if (response.status === 401 && response.headers.get("X-Artex-Auth") === "basic") {
     basicAuthReloading = true;
@@ -251,12 +248,10 @@ export class ApiError extends Error {
 
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   if (MOCK) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
-  const token = getToken();
   const r = await apiFetch(`/api${path}`, {
     ...init,
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers as Record<string, string> | undefined),
     },
   });
@@ -279,7 +274,11 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
     }
     if (r.status === 401 && typeof window !== "undefined") {
       localStorage.removeItem("artex_token");
-      document.cookie = "artex_token=; path=/; max-age=0";
+      try {
+        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", keepalive: true });
+      } catch {
+        // Best effort: the server rejects the invalid token either way.
+      }
       window.location.href = "/login";
     }
     throw new ApiError(message, code, params);
@@ -303,7 +302,8 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
 // to the Go backend on :8787, whose CORS is open.
 //
 // Override either default with NEXT_PUBLIC_SSE_BASE (set it to "" to force same-origin).
-// Token is appended as ?token= because SSE can't carry cookies cross-origin.
+// Authentication is carried by the HttpOnly session cookie; tokens never appear
+// in URLs (query strings leak through logs, history, proxies and Referer).
 // mockReport returns a canned Markdown report for the demo.
 function mockReport(_task?: string): string {
   return `# ARTEX 渗透测试报告 — Acme Corp
@@ -333,9 +333,7 @@ export function sseUrl(path: string): string {
     (process.env.NODE_ENV !== "production" && typeof window !== "undefined"
       ? `${window.location.protocol}//${window.location.hostname}:8787`
       : "");
-  const token = getToken();
-  const sep = path.includes("?") ? "&" : "?";
-  return token ? `${base}${path}${sep}token=${encodeURIComponent(token)}` : `${base}${path}`;
+  return `${base}${path}`;
 }
 
 export function openSSE(path: string): EventSource {
@@ -454,11 +452,7 @@ export const api = {
   // 备份包可能有数 GB：与任务文件下载一样先 HEAD 校验登录，再交给浏览器直接落盘（cookie 鉴权），不读进内存。
   downloadBackup: async () => {
     if (MOCK) throw new ApiError("演示模式不支持备份与恢复", "demo_backup_disabled");
-    const token = getToken();
-    const response = await apiFetch("/api/system/backup/export", {
-      method: "HEAD",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const response = await apiFetch("/api/system/backup/export", { method: "HEAD" });
     if (!response.ok) {
       const code = response.headers.get("X-Artex-Error-Code") ?? (response.status === 409 ? "backup_busy" : undefined);
       throw new ApiError(`HEAD /system/backup/export: ${response.status}`, code);
@@ -810,10 +804,8 @@ export const api = {
   taskFileDownload: async (id: string, path: string, archive = false) => {
     const action = archive ? "archive" : "download";
     if (!MOCK) {
-      const token = getToken();
       const response = await apiFetch(`/api/tasks/${id}/files/${action}?path=${encodeURIComponent(path)}`, {
         method: "HEAD",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!response.ok) throw new Error(response.status === 404 ? "taskFiles.unavailable" : "taskFiles.failed");
     }
@@ -839,10 +831,8 @@ export const api = {
     if (MOCK) return { uploaded: files.length };
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
-    const token = getToken();
     const r = await apiFetch(`/api/workspace/upload?path=${encodeURIComponent(dir)}`, {
       method: "POST",
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: fd,
     });
     if (!r.ok) throw new Error(`上传失败: ${r.status}`);
@@ -854,10 +844,7 @@ export const api = {
     if (MOCK) {
       blob = new Blob([`（demo）${path} 的下载内容示例。`], { type: "text/plain" });
     } else {
-      const token = getToken();
-      const r = await apiFetch(`/api/workspace/download?path=${encodeURIComponent(path)}`, {
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
+      const r = await apiFetch(`/api/workspace/download?path=${encodeURIComponent(path)}`);
       if (!r.ok) throw new Error(`下载失败: ${r.status}`);
       contentDisposition = r.headers.get("Content-Disposition") ?? "";
       blob = await r.blob();
@@ -1043,10 +1030,7 @@ export const api = {
     } else if (opts.scope === "filtered" && opts.filters) {
       for (const [k, v] of findingFilterParams(opts.filters)) p.set(k, v);
     }
-    const token = getToken();
-    const r = await apiFetch(`/api/exploration/findings/export?${p.toString()}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const r = await apiFetch(`/api/exploration/findings/export?${p.toString()}`);
     if (!r.ok) throw new Error(`export: ${r.status}`);
     const blob = await r.blob();
     // 文件名优先取后端 Content-Disposition,取不到则用默认名。
@@ -1121,10 +1105,8 @@ export const api = {
     side: "request" | "response",
     contextTask?: string,
   ) => {
-    const token = getToken();
     const response = await apiFetch(
       `/api/exploration/findings/${id}/traffic/${bindingId}/body?side=${side}&download=1${contextTask ? `&context_task=${encodeURIComponent(contextTask)}` : ""}`,
-      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
     );
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: "下载失败" }));
@@ -1474,10 +1456,7 @@ export const api = {
   notifyRetryDelivery: (id: number) => post<{ ok: boolean }>(`/notify/deliveries/${id}/retry`),
   report: async (task?: string) => {
     if (MOCK) return mockReport(task);
-    const token = getToken();
-    const r = await apiFetch(`/api/report${tq(task)}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const r = await apiFetch(`/api/report${tq(task)}`);
     if (!r.ok) throw new Error(`report: ${r.status}`);
     return r.text();
   },
@@ -1502,10 +1481,8 @@ export const api = {
       };
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
-    const token = getToken();
     const r = await apiFetch(`/api/chat/upload?scope=${scope}&id=${encodeURIComponent(id)}`, {
       method: "POST",
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: fd,
     });
     if (!r.ok) throw new Error(`上传失败: ${r.status} ${await r.text()}`);
@@ -1791,11 +1768,9 @@ export const api = {
     if (MOCK) return { name: file.name.replace(/\.zip$/i, ""), files: 1 };
     const fd = new FormData();
     fd.append("file", file);
-    const token = getToken();
     const r = await apiFetch(`/api/skills/upload${overwrite ? "?overwrite=true" : ""}`, {
       method: "POST",
       body: fd,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body?.error || `上传失败(${r.status})`);
@@ -1907,21 +1882,16 @@ export const api = {
   // ---- intercept tool-config (全局工具拦截范围) ----
   interceptGetToolConfig: async (): Promise<{ enabled_tools: string[] }> => {
     if (MOCK) return { enabled_tools: ["bash"] };
-    const token = getToken();
-    const r = await apiFetch("/api/intercept/tool-config", {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const r = await apiFetch("/api/intercept/tool-config");
     if (!r.ok) throw new Error(await r.text());
     return r.json();
   },
   interceptSetToolConfig: async (enabledTools: string[]): Promise<void> => {
     if (MOCK) return;
-    const token = getToken();
     const r = await apiFetch("/api/intercept/tool-config", {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({ enabled_tools: enabledTools }),
     });

@@ -19,6 +19,7 @@ import (
 const (
 	jwtKeyFilename = "jwt.key"
 	authPassKey    = "auth.password_hash"
+	authCookieName = "artex_token"
 	jwtTTL         = 7 * 24 * time.Hour
 	keyChars       = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -92,27 +93,62 @@ func signJWT(key []byte) (string, error) {
 	}).SignedString(key)
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
+// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token for
+// the single ARTEX account. Pinning the algorithm and subject avoids accepting
+// look-alike HMAC methods or tokens minted for another purpose.
 func verifyJWT(tokenStr string, key []byte) bool {
-	t, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method")
-		}
+	if strings.TrimSpace(tokenStr) == "" {
+		return false
+	}
+	_, err := jwt.Parse(tokenStr, func(*jwt.Token) (any, error) {
 		return key, nil
-	})
-	return err == nil && t.Valid
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithSubject("ARTEX"),
+		jwt.WithExpirationRequired())
+	return err == nil
 }
 
-// extractToken reads the JWT from Authorization: Bearer header,
-// artex_token cookie, or ?token= query param (for SSE connections).
+// isHTTPSRequest reports whether the browser reached us over TLS (directly or
+// at a terminating reverse proxy). Used only to set the Secure cookie flag.
+func isHTTPSRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+func setAuthCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int(jwtTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearAuthCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		Expires:  time.Unix(1, 0),
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// extractToken reads the JWT from Authorization: Bearer (programmatic clients)
+// or the HttpOnly artex_token cookie (browser sessions). Query-string tokens are
+// intentionally rejected: URLs leak through logs, history, proxies and Referer.
 func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	if c, err := r.Cookie("artex_token"); err == nil && c.Value != "" {
+	if c, err := r.Cookie(authCookieName); err == nil && c.Value != "" {
 		return c.Value
 	}
-	return r.URL.Query().Get("token")
+	return ""
 }
 
 // requireAuth wraps h with JWT validation.
@@ -203,7 +239,23 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 500, "token_failed", "token 生成失败", nil)
 		return
 	}
+	setAuthCookie(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})
+}
+
+// GET /api/auth/session — tells the browser UI whether the HttpOnly session
+// cookie is valid without exposing the token itself to JavaScript.
+func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"authenticated": verifyJWT(extractToken(r), s.jwtKey)})
+}
+
+// POST /api/auth/logout — clears the HttpOnly session cookie. Stateless JWTs
+// remain valid until expiry if they were copied elsewhere; browser tokens are
+// never exposed to JavaScript.
+func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
+	clearAuthCookie(w, r)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // POST /api/auth/change-password — changes the admin password. Requires a valid
@@ -296,6 +348,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 500, "token_failed", "token 生成失败", nil)
 		return
 	}
+	setAuthCookie(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})
 }
 
