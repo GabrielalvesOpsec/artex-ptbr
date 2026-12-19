@@ -104,9 +104,13 @@ func dialTCPThroughUpstream(ctx context.Context, upstream *url.URL, target strin
 			return nil, fmt.Errorf("dial http proxy %s: %w", MaskProxyURL(upstream), err)
 		}
 		if scheme == "https" {
+			// Never disable certificate verification for an upstream proxy: the
+			// proxy sees target credentials and plaintext CONNECT metadata. Custom
+			// enterprise CAs are supported through the system trust store
+			// (SSL_CERT_FILE/SSL_CERT_DIR).
 			tlsConn := tls.Client(conn, &tls.Config{
-				ServerName:         upstream.Hostname(),
-				InsecureSkipVerify: true,
+				ServerName: upstream.Hostname(),
+				MinVersion: tls.VersionTLS12,
 			})
 			if err := tlsConn.HandshakeContext(ctx); err != nil {
 				_ = conn.Close()

@@ -1,6 +1,14 @@
 package traffic
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestValidateProxyURL(t *testing.T) {
 	ok := []string{
@@ -55,6 +63,25 @@ func TestSetUpstreamProxyStoreClear(t *testing.T) {
 	}
 	if got := tr.upstream.Load(); got != nil {
 		t.Fatalf("invalid set mutated upstream to %v, want nil", got)
+	}
+}
+
+func TestDialHTTPSUpstreamRejectsUntrustedCertificate(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := dialTCPThroughUpstream(ctx, u, "example.com:443", 2*time.Second)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("expected TLS verification failure for self-signed HTTPS upstream proxy")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "certificate") {
+		t.Fatalf("unexpected error (want certificate verification failure): %v", err)
 	}
 }
 
