@@ -119,6 +119,22 @@ export function BackupCard() {
           <p className="text-xs text-muted-foreground">{t("settings.backup.pending")}</p>
         ) : null}
 
+        {status?.encryption_error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {t("settings.backup.encryptionError")}
+          </p>
+        ) : status ? (
+          status.encrypted ? (
+            <p className="text-xs text-emerald-600 dark:text-emerald-400">
+              {t("settings.backup.encryptionOn")}
+            </p>
+          ) : (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              {t("settings.backup.encryptionOff")}
+            </p>
+          )
+        ) : null}
+
         {busy ? (
           <div className="space-y-1.5">
             <Progress value={100} className="animate-pulse" />
@@ -140,7 +156,7 @@ export function BackupCard() {
           <input
             ref={inputRef}
             type="file"
-            accept=".zst,.tar.zst"
+            accept=".zst,.tar.zst,.enc"
             className="hidden"
             onChange={(e) => {
               setFile(e.target.files?.[0] ?? null);

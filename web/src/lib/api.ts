@@ -185,6 +185,11 @@ export interface BackupStatus {
     source_version?: string;
     backup_created_at?: string;
   } | null;
+  // 服务端是否配置了备份加密口令（ARTEX_BACKUP_PASSPHRASE）。
+  encrypted?: boolean;
+  // 已配置口令但长度/格式无效时为 true。
+  encryption_error?: boolean;
+  encryption_algorithm?: string;
 }
 
 export type McpServerScope = "read" | "task:create" | "task:control";

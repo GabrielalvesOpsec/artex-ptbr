@@ -13,6 +13,18 @@ export const errorMessages = {
     "An update is in progress. The backup cannot be restored now.",
   ],
   "error.backup_invalid": ["备份包无效：{{message}}", "Invalid backup package: {{message}}"],
+  "error.backup_passphrase_required": [
+    "备份已加密，请先在服务端配置环境变量 ARTEX_BACKUP_PASSPHRASE（至少 12 个字符）并重启，再重试恢复",
+    "This backup is encrypted. Configure ARTEX_BACKUP_PASSPHRASE (at least 12 characters) on the server, restart, and retry the restore.",
+  ],
+  "error.backup_decrypt_failed": [
+    "备份解密失败：ARTEX_BACKUP_PASSPHRASE 口令错误或备份文件已损坏",
+    "Could not decrypt the backup: the ARTEX_BACKUP_PASSPHRASE value is wrong or the file is corrupted.",
+  ],
+  "error.backup_encryption_invalid": [
+    "ARTEX_BACKUP_PASSPHRASE 配置无效（至少 12 个非空白字符），请修正后重启服务",
+    "ARTEX_BACKUP_PASSPHRASE is invalid (it must contain at least 12 non-whitespace characters). Fix it and restart the service.",
+  ],
   "error.demo_backup_disabled": [
     "演示模式不支持备份与恢复，请在实际部署中使用",
     "Backup and restore are not available in the demo. Use them in a deployed instance.",

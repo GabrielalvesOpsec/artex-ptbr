@@ -152,6 +152,18 @@ export const settingsMessages = {
     "有一份已上传的备份等待重启后恢复。",
     "An uploaded backup will be restored at the next restart.",
   ],
+  "settings.backup.encryptionOn": [
+    "备份已启用 AES-256-GCM 认证加密（口令来自环境变量 ARTEX_BACKUP_PASSPHRASE）。恢复加密备份时服务端需配置相同口令。",
+    "Backups use AES-256-GCM authenticated encryption with the passphrase from ARTEX_BACKUP_PASSPHRASE. The target server needs the same passphrase to restore them.",
+  ],
+  "settings.backup.encryptionOff": [
+    "当前备份未加密：备份包包含数据库中的凭据与配置、会话、MITM CA 证书等敏感数据。请设置环境变量 ARTEX_BACKUP_PASSPHRASE（至少 12 个字符）并重启服务以启用加密。",
+    "Backups are not encrypted. The package contains sensitive data such as credentials and settings from the database, sessions and the MITM CA certificate. Set ARTEX_BACKUP_PASSPHRASE (at least 12 characters) and restart to enable encryption.",
+  ],
+  "settings.backup.encryptionError": [
+    "ARTEX_BACKUP_PASSPHRASE 配置无效（至少 12 个非空白字符），已拒绝导出和恢复备份。请修正口令并重启服务。",
+    "ARTEX_BACKUP_PASSPHRASE is invalid (at least 12 non-whitespace characters are required), so backup export and restore are refused. Fix the passphrase and restart the service.",
+  ],
   "settings.backup.note": [
     "下载备份前需先暂停或等待所有运行中、排队中的任务结束。恢复需要相同或更新版本的 ARTEX；登录密码、Basic Auth 与 LLM 配置随数据库一起迁移，恢复后请使用原实例的密码登录；新机器上已有的同名 skill 保留本机版本。",
     "Pause or finish active and queued tasks before downloading a backup. Restoring requires the same or a newer ARTEX version. The sign-in password, Basic Auth and LLM settings move with the database, so sign in with the original instance's password afterwards. Skills that already exist on the new machine keep the local copy.",

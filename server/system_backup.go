@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -116,7 +117,14 @@ func bootRestoreResult() *BackupRestoreResult {
 // GET /api/system/backup/status
 func (s *Server) backupStatus(w http.ResponseWriter, r *http.Request) {
 	_, err := os.Stat(filepath.Join(s.m.dir, backupPendingDir))
-	writeJSON(w, 200, map[string]any{"pending": err == nil, "last_restore": bootRestoreResult()})
+	passphrase, cfgErr := backupEncryptionPassphrase()
+	writeJSON(w, 200, map[string]any{
+		"pending":              err == nil,
+		"last_restore":         bootRestoreResult(),
+		"encrypted":            passphrase != "",
+		"encryption_error":     cfgErr != nil,
+		"encryption_algorithm": "AES-256-GCM",
+	})
 }
 
 // GET|HEAD /api/system/backup/export streams the backup package. Errors after
@@ -125,6 +133,14 @@ func (s *Server) backupExport(w http.ResponseWriter, r *http.Request) {
 	if s.pg(w) == nil {
 		return
 	}
+	passphrase, cfgErr := backupEncryptionPassphrase()
+	if cfgErr != nil {
+		log.Printf("[backup] 加密配置无效：%v", cfgErr)
+		w.Header().Set("X-Artex-Error-Code", "backup_encryption_invalid")
+		writeProductError(w, 500, "backup_encryption_invalid", "备份加密配置无效，请检查 ARTEX_BACKUP_PASSPHRASE（至少 12 个字符）", nil)
+		return
+	}
+	encrypted := passphrase != ""
 	if !backupMu.TryLock() {
 		w.Header().Set("X-Artex-Error-Code", "backup_busy")
 		writeProductError(w, 409, "backup_busy", "已有备份或恢复正在进行", nil)
@@ -143,23 +159,39 @@ func (s *Server) backupExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := "artex-backup-" + time.Now().Format("20060102-150405") + ".tar.zst"
-	w.Header().Set("Content-Type", "application/zstd")
+	contentType := "application/zstd"
+	if encrypted {
+		name += ".enc"
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Artex-Backup-Encrypted", strconv.FormatBool(encrypted))
 	setFileDisposition(w, "attachment", name)
 	if r.Method == http.MethodHead {
 		return
 	}
 	started := time.Now()
-	if err := s.writeBackup(r.Context(), w); err != nil {
+	if err := s.writeBackup(r.Context(), w, passphrase); err != nil {
 		log.Printf("[backup] 导出失败：%v", err)
 		panic(http.ErrAbortHandler)
 	}
-	log.Printf("[backup] 已导出备份 %s（%s）", name, time.Since(started).Round(time.Millisecond))
+	log.Printf("[backup] 已导出备份 %s（加密=%v，%s）", name, encrypted, time.Since(started).Round(time.Millisecond))
 }
 
-func (s *Server) writeBackup(ctx context.Context, out io.Writer) error {
-	encoder, err := zstd.NewWriter(out, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderCRC(true))
+func (s *Server) writeBackup(ctx context.Context, out io.Writer, passphrase string) error {
+	stream := out
+	var encryptor *backupEncryptWriter
+	if passphrase != "" {
+		enc, err := newBackupEncryptWriter(out, passphrase)
+		if err != nil {
+			return err
+		}
+		encryptor = enc
+		stream = enc
+	}
+	encoder, err := zstd.NewWriter(stream, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderCRC(true))
 	if err != nil {
 		return err
 	}
@@ -270,7 +302,13 @@ func (s *Server) writeBackup(ctx context.Context, out io.Writer) error {
 	if err := tw.Close(); err != nil {
 		return err
 	}
-	return encoder.Close()
+	if err := encoder.Close(); err != nil {
+		return err
+	}
+	if encryptor != nil {
+		return encryptor.Close()
+	}
+	return nil
 }
 
 func backupTableCopyPath(table string, part int) string {
@@ -446,7 +484,19 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 	manifest, restoreID, err := s.stageBackupUpload(r.Context(), r.Body)
 	if err != nil {
 		log.Printf("[backup] 恢复包校验失败：%v", err)
-		writeProductError(w, 400, "backup_invalid", "备份包无效："+err.Error(), map[string]any{"message": err.Error()})
+		switch {
+		case errors.Is(err, errBackupPassphraseRequired):
+			w.Header().Set("X-Artex-Error-Code", "backup_passphrase_required")
+			writeProductError(w, 400, "backup_passphrase_required", "备份已加密，请先在服务端配置 ARTEX_BACKUP_PASSPHRASE 后重试", nil)
+		case errors.Is(err, errBackupPassphraseInvalid):
+			w.Header().Set("X-Artex-Error-Code", "backup_encryption_invalid")
+			writeProductError(w, 500, "backup_encryption_invalid", "备份加密配置无效，请检查 ARTEX_BACKUP_PASSPHRASE（至少 12 个字符）", nil)
+		case errors.Is(err, errBackupDecrypt):
+			w.Header().Set("X-Artex-Error-Code", "backup_decrypt_failed")
+			writeProductError(w, 400, "backup_decrypt_failed", "备份解密失败：口令错误或文件已损坏", nil)
+		default:
+			writeProductError(w, 400, "backup_invalid", "备份包无效："+err.Error(), map[string]any{"message": err.Error()})
+		}
 		return
 	}
 	log.Printf("[backup] 已接收备份（版本 %s，创建于 %s），即将重启以完成恢复", manifest.Version, manifest.CreatedAt.Format(time.RFC3339))
@@ -466,6 +516,17 @@ func newBackupRestoreID() string {
 }
 
 func (s *Server) stageBackupUpload(ctx context.Context, body io.Reader) (*backupManifest, string, error) {
+	passphrase, cfgErr := backupEncryptionPassphrase()
+	if cfgErr != nil {
+		return nil, "", cfgErr
+	}
+	uploadReader, encrypted, err := backupUploadReader(body, passphrase)
+	if err != nil {
+		return nil, "", err
+	}
+	if !encrypted && passphrase != "" {
+		log.Printf("[backup] 恢复未加密的旧格式备份；新导出的备份将使用 %s 加密", backupPassphraseEnv)
+	}
 	upload, err := os.MkdirTemp(s.m.dir, backupUploadPrefix)
 	if err != nil {
 		return nil, "", err
@@ -476,7 +537,11 @@ func (s *Server) stageBackupUpload(ctx context.Context, body io.Reader) (*backup
 			_ = os.RemoveAll(upload)
 		}
 	}()
-	if err := extractTarZst(body, upload, backupMaxFiles); err != nil {
+	tracked := &errorTrackingReader{r: uploadReader}
+	if err := extractTarZst(tracked, upload, backupMaxFiles); err != nil {
+		if tracked.err != nil {
+			err = errors.Join(err, tracked.err)
+		}
 		return nil, "", fmt.Errorf("解包失败: %w", err)
 	}
 	manifest, err := readBackupManifest(upload)
