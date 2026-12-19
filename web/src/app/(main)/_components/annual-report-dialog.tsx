@@ -88,7 +88,7 @@ function writeSessionDismissed(dismissed: boolean) {
 }
 
 export function AnnualReportDialog() {
-  const { liveT, isEn } = useLiveTranslation();
+  const { liveT, locale } = useLiveTranslation();
   const [open, setOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -196,12 +196,12 @@ export function AnnualReportDialog() {
     return renderAnnualShareCardDataURL(report, {
       skin,
       ratio,
-      isEn,
+      locale,
       personaLabel,
       rankLabel,
       logoImg,
     });
-  }, [open, report, step, skin, ratio, isEn, personaLabel, rankLabel, logoImg]);
+  }, [open, report, step, skin, ratio, locale, personaLabel, rankLabel, logoImg]);
 
   const handleMarkSeenAndClose = React.useCallback(async () => {
     if (!report || report.seen) {
@@ -248,7 +248,7 @@ export function AnnualReportDialog() {
       renderAnnualShareCardDataURL(report, {
         skin,
         ratio,
-        isEn,
+        locale,
         personaLabel,
         rankLabel,
         logoImg,
@@ -259,14 +259,14 @@ export function AnnualReportDialog() {
 
   const handleDownloadMd = () => {
     if (!report) return;
-    const md = buildAnnualMarkdownSummary(report, { isEn, personaLabel, rankLabel });
+    const md = buildAnnualMarkdownSummary(report, { locale, personaLabel, rankLabel });
     downloadTextFile(md, `artex-${report.year}-annual-report.md`);
     toast.success(liveT("annual.share.savedMd"));
   };
 
   const handleCopyMd = async () => {
     if (!report) return;
-    const md = buildAnnualMarkdownSummary(report, { isEn, personaLabel, rankLabel });
+    const md = buildAnnualMarkdownSummary(report, { locale, personaLabel, rankLabel });
     try {
       await navigator.clipboard.writeText(md);
       setCopiedMd(true);
@@ -526,7 +526,7 @@ export function AnnualReportDialog() {
                             return (
                               <div key={m.month} className="flex h-full flex-col items-center justify-end gap-1">
                                 <div
-                                  title={`${formatMonthLabel(m.month, isEn)}: ${m.findings}`}
+                                  title={`${formatMonthLabel(m.month, locale)}: ${m.findings}`}
                                   style={{ height: `${pct}%` }}
                                   className={cn(
                                     "w-full rounded-md transition-all",
@@ -611,7 +611,7 @@ export function AnnualReportDialog() {
                           {liveT("annual.month.eyebrow")}
                         </div>
                         <div className="mt-1 font-black text-6xl leading-none tracking-tight sm:text-7xl">
-                          {formatMonthLabel(bestMonthNum, isEn, true)}
+                          {formatMonthLabel(bestMonthNum, locale, true)}
                         </div>
                         <p className="mt-2 font-bold text-sm opacity-80">
                           {liveT("annual.month.totalOps", { count: report.rhythm.best_month_activity })}
@@ -644,7 +644,7 @@ export function AnnualReportDialog() {
                             return (
                               <div key={m.month} className="flex h-full flex-col items-center justify-end gap-1">
                                 <div
-                                  title={`${formatMonthLabel(m.month, isEn)}: ${m.total}`}
+                                  title={`${formatMonthLabel(m.month, locale)}: ${m.total}`}
                                   style={{ height: `${pct}%` }}
                                   className={cn("w-full rounded-md", isPeak ? "bg-[#0B0B0C]" : "bg-black/25")}
                                 />

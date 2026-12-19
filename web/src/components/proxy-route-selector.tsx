@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { localizedError } from "@/i18n/errors";
-import { useLiveTranslation } from "@/i18n/use-live-translation";
+import { type AppLocale, translateInline, useLiveTranslation } from "@/i18n/use-live-translation";
 import { api } from "@/lib/api";
 import type { ProxyPoolEntry, TaskProxyRoute } from "@/lib/types";
 
@@ -47,26 +47,26 @@ export function normalizeProxyMode(mode?: string): ProxyRouteMode {
 
 export function formatProxyRouteSummary(
   route: Pick<TaskProxyRoute, "mode" | "proxy_pool_id" | "proxy_url" | "effective_proxy"> | undefined,
-  isEn: boolean,
+  locale: AppLocale,
   proxyPool?: ProxyPoolEntry[],
 ): string {
-  const L = (zh: string, en: string) => (isEn ? en : zh);
+  const t = (zh: string, en: string) => translateInline(zh, en, locale);
   const mode = normalizeProxyMode(route?.mode);
   const eff = (route?.effective_proxy ?? "").trim();
-  const effLabel = !eff || eff === "direct" ? L("直连", "Direct") : eff;
+  const effLabel = !eff || eff === "direct" ? t("直连", "Direct") : eff;
   if (mode === "inherit") {
-    return `${L("继承全局", "Global")} (${effLabel})`;
+    return `${t("继承全局", "Global")} (${effLabel})`;
   }
   if (mode === "direct") {
-    return L("直连", "Direct");
+    return t("直连", "Direct");
   }
   if (mode === "pool") {
-    return eff && eff !== "direct" ? `${L("代理池", "Pool")} · ${eff}` : L("代理池", "Proxy Pool");
+    return eff && eff !== "direct" ? `${t("代理池", "Pool")} · ${eff}` : t("代理池", "Proxy Pool");
   }
   if (route?.proxy_pool_id) {
     const entry = proxyPool?.find((p) => p.id === route.proxy_pool_id);
     if (entry) {
-      return `${L("节点", "Node")}: ${entry.name || entry.url}`;
+      return `${t("节点", "Node")}: ${entry.name || entry.url}`;
     }
   }
   return effLabel;
@@ -89,8 +89,8 @@ export function ProxyRouteFields({
   disabled?: boolean;
   idPrefix?: string;
 }) {
-  const { isEn } = useLiveTranslation();
-  const L = (zh: string, en: string) => (isEn ? en : zh);
+  const { locale } = useLiveTranslation();
+  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
 
   const enabledPoolEntries = React.useMemo(() => proxyPool.filter((p) => p.enabled), [proxyPool]);
   const poolSelection = value.proxy_pool_id ? value.proxy_pool_id : "__custom__";
@@ -120,22 +120,22 @@ export function ProxyRouteFields({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="inherit">
-            {inheritLabel ?? L("继承全局代理设置", "Inherit global proxy")}
+            {inheritLabel ?? tInline("继承全局代理设置", "Inherit global proxy")}
           </SelectItem>
-          <SelectItem value="direct">{L("强制直连（绕过全局代理）", "Force direct (bypass global)")}</SelectItem>
+          <SelectItem value="direct">{tInline("强制直连（绕过全局代理）", "Force direct (bypass global)")}</SelectItem>
           <SelectItem value="pool">
-            {L(
+            {tInline(
               `代理池（自动轮换 · ${enabledPoolEntries.length} 个可用节点）`,
               `Proxy pool (auto-rotate · ${enabledPoolEntries.length} enabled)`,
             )}
           </SelectItem>
-          <SelectItem value="proxy">{L("指定代理（代理池节点 / 自定义 URL）", "Specific proxy (pool node / custom URL)")}</SelectItem>
+          <SelectItem value="proxy">{tInline("指定代理（代理池节点 / 自定义 URL）", "Specific proxy (pool node / custom URL)")}</SelectItem>
         </SelectContent>
       </Select>
 
       {value.mode === "pool" && enabledPoolEntries.length === 0 ? (
         <p className="text-amber-600 text-[11px] dark:text-amber-400">
-          {L(
+          {tInline(
             "代理池当前无可用节点，请先前往「代理与出口」添加并启用节点。",
             "No enabled proxy pool entries yet. Add and enable nodes in Proxy & Egress first.",
           )}
@@ -159,12 +159,12 @@ export function ProxyRouteFields({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__custom__">{L("手动输入代理 URL", "Custom proxy URL")}</SelectItem>
+              <SelectItem value="__custom__">{tInline("手动输入代理 URL", "Custom proxy URL")}</SelectItem>
               {proxyPool.map((p) => (
                 <SelectItem key={p.id} value={p.id}>
                   <span className="truncate">
                     {p.name ? `${p.name} (${p.url})` : p.url}
-                    {!p.enabled ? L(" [已停用]", " [disabled]") : ""}
+                    {!p.enabled ? tInline(" [已停用]", " [disabled]") : ""}
                     {p.egress_ip ? ` · ${p.egress_ip}` : ""}
                   </span>
                 </SelectItem>
@@ -199,8 +199,8 @@ export function ContainerProxyControlSection({
   open: boolean;
   onSaved?: () => void;
 }) {
-  const { isEn, liveT } = useLiveTranslation();
-  const L = (zh: string, en: string) => (isEn ? en : zh);
+  const { locale, liveT } = useLiveTranslation();
+  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
 
   const [loading, setLoading] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -246,7 +246,7 @@ export function ContainerProxyControlSection({
 
   const handleSave = async () => {
     if (draft.mode === "proxy" && !draft.proxy_pool_id && !draft.proxy_url.trim()) {
-      toast.error(L("请选择代理池节点或输入自定义代理 URL", "Select a pool node or enter a custom proxy URL"));
+      toast.error(tInline("请选择代理池节点或输入自定义代理 URL", "Select a pool node or enter a custom proxy URL"));
       return;
     }
     setSaving(true);
@@ -261,7 +261,7 @@ export function ContainerProxyControlSection({
         });
       }
       await load();
-      toast.success(L("容器代理路由已更新并实时生效", "Container proxy route updated"));
+      toast.success(tInline("容器代理路由已更新并实时生效", "Container proxy route updated"));
       onSaved?.();
     } catch (e) {
       toast.error(localizedError(e, liveT));
@@ -271,30 +271,30 @@ export function ContainerProxyControlSection({
   };
 
   const effDisplay =
-    !effectiveProxy || effectiveProxy === "direct" ? L("直连", "Direct") : effectiveProxy;
+    !effectiveProxy || effectiveProxy === "direct" ? tInline("直连", "Direct") : effectiveProxy;
   const globalDisplay =
-    !globalProxy || globalProxy === "direct" ? L("直连", "Direct") : globalProxy;
+    !globalProxy || globalProxy === "direct" ? tInline("直连", "Direct") : globalProxy;
 
   return (
     <div className="space-y-2 rounded-md border bg-muted/20 p-2.5">
       <div className="flex items-center justify-between gap-2">
         <Label className="flex items-center gap-1.5 text-xs font-medium">
           <RouteIcon className="size-3.5" />
-          {L("出口代理 / 代理池", "Egress Proxy / Pool")}
+          {tInline("出口代理 / 代理池", "Egress Proxy / Pool")}
         </Label>
         <Link
           href="/system/proxy"
           className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
         >
-          {L("代理管理", "Manage")}
+          {tInline("代理管理", "Manage")}
           <ExternalLinkIcon className="size-2.5" />
         </Link>
       </div>
 
       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-        <span>{L("当前生效", "Effective")}</span>
+        <span>{tInline("当前生效", "Effective")}</span>
         <span className="max-w-[200px] truncate font-mono text-foreground" title={effDisplay}>
-          {loading ? L("读取中…", "Loading…") : effDisplay}
+          {loading ? tInline("读取中…", "Loading…") : effDisplay}
         </span>
       </div>
 
@@ -304,7 +304,7 @@ export function ContainerProxyControlSection({
         proxyPool={proxyPool}
         compact
         disabled={loading || saving}
-        inheritLabel={L(`继承全局 (${globalDisplay})`, `Inherit global (${globalDisplay})`)}
+        inheritLabel={tInline(`继承全局 (${globalDisplay})`, `Inherit global (${globalDisplay})`)}
         idPrefix={`container-proxy-${scope}-${ownerId}`}
       />
 
@@ -317,7 +317,7 @@ export function ContainerProxyControlSection({
           onClick={() => void handleSave()}
         >
           {saving ? <Loader2Icon className="mr-1 size-3 animate-spin" /> : null}
-          {saving ? L("应用中…", "Applying…") : L("应用代理", "Apply Proxy")}
+          {saving ? tInline("应用中…", "Applying…") : tInline("应用代理", "Apply Proxy")}
         </Button>
       </div>
     </div>
@@ -335,20 +335,20 @@ export function TaskProxyPopoverControl({
   iconOnly?: boolean;
   onUpdated?: () => void;
 }) {
-  const { isEn } = useLiveTranslation();
-  const L = (zh: string, en: string) => (isEn ? en : zh);
+  const { locale } = useLiveTranslation();
+  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
   const [open, setOpen] = React.useState(false);
 
   const mode = normalizeProxyMode(proxyRoute?.mode);
   const isCustom = mode !== "inherit";
   const badgeText =
     mode === "direct"
-      ? L("直连", "Direct")
+      ? tInline("直连", "Direct")
       : mode === "pool"
-        ? L("代理池", "Pool")
+        ? tInline("代理池", "Pool")
         : mode === "proxy"
-          ? L("指定代理", "Proxy")
-          : L("代理: 全局", "Proxy: Global");
+          ? tInline("指定代理", "Proxy")
+          : tInline("代理: 全局", "Proxy: Global");
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -358,8 +358,8 @@ export function TaskProxyPopoverControl({
             size="icon"
             variant="ghost"
             className={isCustom ? "text-primary" : "text-muted-foreground"}
-            title={`${L("出口代理", "Egress Proxy")}: ${formatProxyRouteSummary(proxyRoute, isEn)}`}
-            aria-label={L("设置任务代理", "Configure task proxy")}
+            title={`${tInline("出口代理", "Egress Proxy")}: ${formatProxyRouteSummary(proxyRoute, locale)}`}
+            aria-label={tInline("设置任务代理", "Configure task proxy")}
           >
             <RouteIcon className="size-4" />
           </Button>
@@ -368,7 +368,7 @@ export function TaskProxyPopoverControl({
             size="sm"
             variant={isCustom ? "secondary" : "outline"}
             className="h-7 gap-1.5 px-2 text-xs"
-            title={formatProxyRouteSummary(proxyRoute, isEn)}
+            title={formatProxyRouteSummary(proxyRoute, locale)}
           >
             <RouteIcon className="size-3.5" />
             <span className="hidden sm:inline">{badgeText}</span>
@@ -380,10 +380,10 @@ export function TaskProxyPopoverControl({
         <PopoverHeader>
           <PopoverTitle className="flex items-center gap-1.5 text-sm">
             <RouteIcon className="size-4" />
-            {L(`任务 #${taskId} 出口代理`, `Task #${taskId} Egress Proxy`)}
+            {tInline(`任务 #${taskId} 出口代理`, `Task #${taskId} Egress Proxy`)}
           </PopoverTitle>
           <PopoverDescription className="text-xs">
-            {L(
+            {tInline(
               "为该任务容器单独指定出口代理或代理池，保存后立即对透明网关与抓包代理生效。",
               "Override egress proxy or proxy pool for this task container. Applies immediately to gateway and capture proxy.",
             )}

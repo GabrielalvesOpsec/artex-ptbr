@@ -1526,7 +1526,7 @@ const TaskRow = React.memo(function TaskRow({
           !visibleColumns.created && "hidden",
         )}
       >
-        {fmtDateTime(task.created_unix, i18n.resolvedLanguage ?? "zh-CN")}
+        {fmtDateTime(task.created_unix, i18n.resolvedLanguage ?? "pt-BR")}
       </TableCell>
       <TableCell
         className={cn("text-right text-xs whitespace-nowrap tabular-nums", !visibleColumns.duration && "hidden")}
@@ -2333,7 +2333,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                       {archive.category_name || translate("taskUI.uncategorized")}
                     </TableCell>
                     <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
-                      {archiveDate(archive.archived_at || archive.requested_at, i18n.resolvedLanguage ?? "zh-CN")}
+                      {archiveDate(archive.archived_at || archive.requested_at, i18n.resolvedLanguage ?? "pt-BR")}
                     </TableCell>
                     <TableCell
                       className="whitespace-nowrap text-xs"

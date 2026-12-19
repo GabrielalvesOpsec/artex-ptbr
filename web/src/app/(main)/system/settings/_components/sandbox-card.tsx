@@ -24,7 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { useLiveTranslation } from "@/i18n/use-live-translation";
+import { translateInline, useLiveTranslation } from "@/i18n/use-live-translation";
 import { api } from "@/lib/api";
 import { buildHostUpgradeCommands, resolveUpgradeTag } from "@/lib/host-upgrade-command";
 import type { SandboxContainerInfo, SandboxGlobalStatus } from "@/lib/types";
@@ -49,8 +49,8 @@ function ownerHref(c: SandboxContainerInfo): string | null {
 }
 
 export function SandboxCard() {
-  const { isEn } = useLiveTranslation();
-  const L = (zh: string, en: string) => (isEn ? en : zh);
+  const { locale } = useLiveTranslation();
+  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
 
   const [status, setStatus] = React.useState<SandboxGlobalStatus | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -131,10 +131,10 @@ export function SandboxCard() {
     try {
       await navigator.clipboard.writeText(cmd);
       setCopiedCmd(kind);
-      toast.success(L("升级命令已复制", "Upgrade command copied"));
+      toast.success(tInline("升级命令已复制", "Upgrade command copied"));
       window.setTimeout(() => setCopiedCmd((prev) => (prev === kind ? "" : prev)), 2000);
     } catch {
-      toast.error(L("复制失败，请手动复制命令", "Copy failed, please copy manually"));
+      toast.error(tInline("复制失败，请手动复制命令", "Copy failed, please copy manually"));
     }
   };
 
@@ -152,7 +152,7 @@ export function SandboxCard() {
         session_idle_minutes: Number(idleMin) || 20,
       });
       applyStatus(updated);
-      toast.success(L("沙箱配置已保存（新创建或重建的容器生效）", "Sandbox settings saved"));
+      toast.success(tInline("沙箱配置已保存（新创建或重建的容器生效）", "Sandbox settings saved"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -164,7 +164,7 @@ export function SandboxCard() {
     setPruning(true);
     try {
       const r = await api.pruneSandboxContainers();
-      toast.success(L(`已清理 ${r.removed} 个已停止的沙箱容器`, `Removed ${r.removed} stopped sandbox container(s)`));
+      toast.success(tInline(`已清理 ${r.removed} 个已停止的沙箱容器`, `Removed ${r.removed} stopped sandbox container(s)`));
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -178,7 +178,7 @@ export function SandboxCard() {
     setBusyKey(key);
     try {
       await api.startSandboxContainer(scope, ownerID);
-      toast.success(L("容器已启动", "Container started"));
+      toast.success(tInline("容器已启动", "Container started"));
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -192,7 +192,7 @@ export function SandboxCard() {
     setBusyKey(key);
     try {
       await api.stopSandboxContainer(scope, ownerID);
-      toast.success(L("容器已停止", "Container stopped"));
+      toast.success(tInline("容器已停止", "Container stopped"));
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -206,7 +206,7 @@ export function SandboxCard() {
     setBusyKey(key);
     try {
       await api.recreateSandboxContainer(c.scope, c.owner_id, { pause_task: Boolean(c.task_running) });
-      toast.success(L("容器已重建（工作区文件已保留）", "Container recreated"));
+      toast.success(tInline("容器已重建（工作区文件已保留）", "Container recreated"));
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -220,7 +220,7 @@ export function SandboxCard() {
     setBusyKey(key);
     try {
       await api.removeSandboxContainer(scope, ownerID);
-      toast.success(L("容器已移除", "Container removed"));
+      toast.success(tInline("容器已移除", "Container removed"));
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -235,22 +235,22 @@ export function SandboxCard() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
             <BoxIcon className="size-4" />
-            {L("沙箱容器隔离", "Sandbox Container Isolation")}
+            {tInline("沙箱容器隔离", "Sandbox Container Isolation")}
             <Badge variant={status?.enabled ? "default" : "secondary"}>
-              {status?.enabled ? "Docker" : L("本地模式", "Local")}
+              {status?.enabled ? "Docker" : tInline("本地模式", "Local")}
             </Badge>
           </CardTitle>
           <div className="flex items-center gap-1.5">
             <Button size="sm" variant="outline" asChild>
               <Link href="/system/sandbox" className="gap-1">
-                {L("容器管理页", "Manage Containers")}
+                {tInline("容器管理页", "Manage Containers")}
                 <ExternalLinkIcon className="size-3.5" />
               </Link>
             </Button>
             {status?.enabled ? (
               <Button size="sm" variant="outline" disabled={pruning} onClick={() => void handlePrune()}>
                 <Trash2Icon className="mr-1 size-3.5" />
-                {L("清理闲置容器", "Prune Stopped")}
+                {tInline("清理闲置容器", "Prune Stopped")}
               </Button>
             ) : null}
             <Button
@@ -258,7 +258,7 @@ export function SandboxCard() {
               variant="ghost"
               disabled={loading}
               onClick={() => void load()}
-              title={L("刷新", "Refresh")}
+              title={tInline("刷新", "Refresh")}
             >
               <RefreshCwIcon className={`size-4 ${loading ? "animate-spin" : ""}`} />
             </Button>
@@ -266,11 +266,11 @@ export function SandboxCard() {
         </div>
         <CardDescription>
           {status?.enabled
-            ? L(
+            ? tInline(
                 `已启用 Docker 容器隔离（网络：${status.network}，关闭容器间互通）。每个任务和对话在独立非 root 容器内执行命令、脚本与浏览器。`,
                 `Docker sandbox isolation is active (network: ${status.network}, ICC disabled). Tasks and chat sessions execute tools in isolated non-root containers.`,
               )
-            : L(
+            : tInline(
                 "当前为本地执行模式，请在宿主机执行升级脚本切换至沙箱隔离版。",
                 "Running in local mode. Run the host upgrade script to switch to the Docker sandbox edition.",
               )}
@@ -287,14 +287,14 @@ export function SandboxCard() {
         {status && !status.enabled ? (
           <div className="space-y-2.5 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
             <p className="text-muted-foreground text-xs">
-              {L(
+              {tInline(
                 "在宿主机原部署目录执行以下命令升级至沙箱隔离版（保留数据库、./data 与 ./skills，需同步新版 docker-compose.yml）：",
                 "Run one of the commands below in your host deployment directory to upgrade to the sandbox edition (preserves DB, ./data, and ./skills; requires latest docker-compose.yml):",
               )}
             </p>
             <div className="space-y-1">
               <p className="font-medium text-foreground text-[11px]">
-                {L("Git clone 部署目录", "Git clone deployment")}
+                {tInline("Git clone 部署目录", "Git clone deployment")}
               </p>
               <div className="flex items-center justify-between gap-2 rounded border bg-background px-3 py-2">
                 <div className="flex min-w-0 items-center gap-2">
@@ -312,14 +312,14 @@ export function SandboxCard() {
                   ) : (
                     <CopyIcon className="size-3.5" />
                   )}
-                  {copiedCmd === "git" ? L("已复制", "Copied") : L("复制", "Copy")}
+                  {copiedCmd === "git" ? tInline("已复制", "Copied") : tInline("复制", "Copy")}
                 </Button>
               </div>
             </div>
             {syncUpgradeCommand ? (
               <div className="space-y-1">
                 <p className="font-medium text-foreground text-[11px]">
-                  {L("非 Git 部署目录（自动同步编排与脚本）", "Non-Git deployment (syncs compose & scripts)")}
+                  {tInline("非 Git 部署目录（自动同步编排与脚本）", "Non-Git deployment (syncs compose & scripts)")}
                 </p>
                 <div className="flex items-center justify-between gap-2 rounded border bg-background px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -337,13 +337,13 @@ export function SandboxCard() {
                     ) : (
                       <CopyIcon className="size-3.5" />
                     )}
-                    {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制", "Copy")}
+                    {copiedCmd === "sync" ? tInline("已复制", "Copied") : tInline("复制", "Copy")}
                   </Button>
                 </div>
               </div>
             ) : (
               <p className="rounded border border-dashed bg-background px-3 py-2 text-muted-foreground text-xs leading-relaxed">
-                {L(
+                {tInline(
                   "本构建未配置发布仓库（ARTEX_UPDATE_REPO），已禁用非 git 脚本同步命令；请使用 Git clone 方式或在构建时配置发布仓库。",
                   "This build has no release repository configured (ARTEX_UPDATE_REPO), so the non-Git script sync command is disabled. Use the Git clone option or rebuild with a release repository.",
                 )}
@@ -356,7 +356,7 @@ export function SandboxCard() {
           <>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <div className="space-y-1">
-                <Label className="text-xs">{L("沙箱工具镜像", "Sandbox Image")}</Label>
+                <Label className="text-xs">{tInline("沙箱工具镜像", "Sandbox Image")}</Label>
                 <Input
                   value={image}
                   onChange={(e) => setImage(e.target.value)}
@@ -364,24 +364,24 @@ export function SandboxCard() {
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">{L("单容器内存上限 (MiB)", "Memory Limit (MiB)")}</Label>
+                <Label className="text-xs">{tInline("单容器内存上限 (MiB)", "Memory Limit (MiB)")}</Label>
                 <Input type="number" min={256} value={memoryMB} onChange={(e) => setMemoryMB(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">{L("单容器 CPU 核数", "CPU Cores")}</Label>
+                <Label className="text-xs">{tInline("单容器 CPU 核数", "CPU Cores")}</Label>
                 <Input type="number" step="0.5" min={0.25} value={cpus} onChange={(e) => setCpus(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">{L("进程数上限 (PIDs)", "PIDs Limit")}</Label>
+                <Label className="text-xs">{tInline("进程数上限 (PIDs)", "PIDs Limit")}</Label>
                 <Input type="number" min={32} value={pidsLimit} onChange={(e) => setPidsLimit(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">{L("共享内存 /dev/shm (MiB)", "Shared Memory (MiB)")}</Label>
+                <Label className="text-xs">{tInline("共享内存 /dev/shm (MiB)", "Shared Memory (MiB)")}</Label>
                 <Input type="number" min={64} value={shmSizeMB} onChange={(e) => setShmSizeMB(e.target.value)} />
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">
-                  {L("容器运行时（留空默认 runc / 可填 runsc）", "Runtime (blank=runc, or runsc)")}
+                  {tInline("容器运行时（留空默认 runc / 可填 runsc）", "Runtime (blank=runc, or runsc)")}
                 </Label>
                 <Input value={runtime} onChange={(e) => setRuntime(e.target.value)} placeholder="runc / runsc" />
               </div>
@@ -392,10 +392,10 @@ export function SandboxCard() {
                 <Switch checked={autoStop} onCheckedChange={setAutoStop} />
                 <div>
                   <div className="text-xs font-medium">
-                    {L("任务结束或暂停后自动停止容器", "Auto-stop container on task finish or pause")}
+                    {tInline("任务结束或暂停后自动停止容器", "Auto-stop container on task finish or pause")}
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    {L(
+                    {tInline(
                       "释放内存与 CPU，工作区文件保留，恢复任务时自动秒级重启。",
                       "Frees RAM and CPU while keeping workspace files for fast resume.",
                     )}
@@ -404,7 +404,7 @@ export function SandboxCard() {
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground">
-                  {L("对话空闲停机(分钟)", "Chat idle stop (min)")}
+                  {tInline("对话空闲停机(分钟)", "Chat idle stop (min)")}
                 </Label>
                 <Input
                   className="h-8 w-20"
@@ -414,18 +414,18 @@ export function SandboxCard() {
                   onChange={(e) => setIdleMin(e.target.value)}
                 />
                 <Button size="sm" disabled={saving} onClick={() => void handleSave()}>
-                  {saving ? L("保存中…", "Saving…") : L("保存配置", "Save")}
+                  {saving ? tInline("保存中…", "Saving…") : tInline("保存配置", "Save")}
                 </Button>
               </div>
             </div>
 
             <div className="space-y-2">
               <div className="text-xs font-medium text-muted-foreground">
-                {L(`当前托管容器 (${status.containers.length})`, `Managed Containers (${status.containers.length})`)}
+                {tInline(`当前托管容器 (${status.containers.length})`, `Managed Containers (${status.containers.length})`)}
               </div>
               {status.containers.length === 0 ? (
                 <div className="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-                  {L(
+                  {tInline(
                     "暂无沙箱容器（任务或对话执行工具时将自动按需创建）",
                     "No sandbox containers yet (created on demand when tasks or chats run tools)",
                   )}
@@ -477,7 +477,7 @@ export function SandboxCard() {
                               onClick={() => void handleStopOne(c.scope, c.owner_id)}
                             >
                               <SquareIcon className="size-3" />
-                              {L("停止", "Stop")}
+                              {tInline("停止", "Stop")}
                             </Button>
                           ) : (
                             <Button
@@ -488,7 +488,7 @@ export function SandboxCard() {
                               onClick={() => void handleStartOne(c.scope, c.owner_id)}
                             >
                               <PlayIcon className="size-3" />
-                              {L("启动", "Start")}
+                              {tInline("启动", "Start")}
                             </Button>
                           )}
                           <Button
@@ -499,7 +499,7 @@ export function SandboxCard() {
                             onClick={() => void handleRecreateOne(c)}
                           >
                             <RotateCcwIcon className="size-3" />
-                            {L("重建", "Recreate")}
+                            {tInline("重建", "Recreate")}
                           </Button>
                           <Button
                             size="icon-sm"
@@ -507,7 +507,7 @@ export function SandboxCard() {
                             className="h-7 w-7 text-destructive"
                             disabled={isBusy}
                             onClick={() => void handleRemoveOne(c.scope, c.owner_id)}
-                            title={L("删除容器", "Remove container")}
+                            title={tInline("删除容器", "Remove container")}
                           >
                             <Trash2Icon className="size-3.5" />
                           </Button>

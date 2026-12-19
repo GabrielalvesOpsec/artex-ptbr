@@ -35,7 +35,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useLiveTranslation } from "@/i18n/use-live-translation";
+import { type AppLocale, useLiveTranslation } from "@/i18n/use-live-translation";
 import type { ScheduleInput } from "@/lib/api";
 import {
   addDaysToDateKey,
@@ -596,12 +596,15 @@ function formatDurationBadge(minutes: number, translate: TFunction): string {
   return translate("schedule.calendar.durationMinutes", { minutes: m });
 }
 
-function formatHourGutter(hour: number, isEn: boolean): string {
-  if (!isEn) return `${String(hour).padStart(2, "0")}:00`;
-  if (hour === 0) return "12 am";
-  if (hour < 12) return `${hour} am`;
-  if (hour === 12) return "12 pm";
-  return `${hour - 12} pm`;
+function formatHourGutter(hour: number, locale: AppLocale): string {
+  if (locale === "en") {
+    if (hour === 0) return "12 am";
+    if (hour < 12) return `${hour} am`;
+    if (hour === 12) return "12 pm";
+    return `${hour - 12} pm`;
+  }
+  // pt-BR (default) e zh-CN: formato 24h
+  return `${String(hour).padStart(2, "0")}:00`;
 }
 
 export function ScheduleCalendarWorkspace({
@@ -641,8 +644,7 @@ export function ScheduleCalendarWorkspace({
   renderTimeline: (id: number) => React.ReactNode;
   listViewContent: React.ReactNode;
 }) {
-  const { t: translate, i18n, isEn } = useLiveTranslation();
-  const locale = i18n.resolvedLanguage ?? "zh-CN";
+  const { t: translate, locale } = useLiveTranslation();
   const { statusText, timezoneLabel, windowLabel, formatDateValue } = scheduleDisplay(translate, locale);
 
   // Calibrate server clock offset (ms) when server_time arrives.
@@ -1579,7 +1581,7 @@ export function ScheduleCalendarWorkspace({
                     proxy_url: item.proxy_url,
                     effective_proxy: item.effective_proxy,
                   },
-                  isEn,
+                  locale,
                   proxyPool,
                 )}
               </Badge>
@@ -2600,7 +2602,7 @@ export function ScheduleCalendarWorkspace({
                       className="relative pr-1.5 text-right font-mono text-[10px] text-muted-foreground"
                       style={{ height: `${HOUR_HEIGHT}px` }}
                     >
-                      {hour > 0 ? <span className="relative -top-2">{formatHourGutter(hour, isEn)}</span> : null}
+                      {hour > 0 ? <span className="relative -top-2">{formatHourGutter(hour, locale)}</span> : null}
                     </div>
                   ))}
                   {/* Red Current-Time Pill on Gutter */}
@@ -2797,7 +2799,7 @@ export function ScheduleCalendarWorkspace({
                                             proxy_url: ev.schedule.proxy_url,
                                             effective_proxy: ev.schedule.effective_proxy,
                                           },
-                                          isEn,
+                                          locale,
                                           proxyPool,
                                         )}
                                       </span>
