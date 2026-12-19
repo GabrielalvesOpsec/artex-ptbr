@@ -13,6 +13,7 @@ type releaseTransport func(*http.Request) (*http.Response, error)
 func (f releaseTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestFetchLatestUsesForkRelease(t *testing.T) {
+	withTestRepo(t, "RuoJi6/ARTEX")
 	client := &http.Client{Transport: releaseTransport(func(r *http.Request) (*http.Response, error) {
 		if got := r.URL.String(); got != "https://api.github.com/repos/RuoJi6/ARTEX/releases/latest" {
 			t.Fatalf("unexpected update source: %s", got)
@@ -48,6 +49,7 @@ func TestFetchLatestUsesForkRelease(t *testing.T) {
 }
 
 func TestFetchLatestMissingRelease(t *testing.T) {
+	withTestRepo(t, "RuoJi6/ARTEX")
 	client := &http.Client{Transport: releaseTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	})}
@@ -58,6 +60,7 @@ func TestFetchLatestMissingRelease(t *testing.T) {
 }
 
 func TestUpdateUserAgent(t *testing.T) {
+	withTestRepo(t, "RuoJi6/ARTEX")
 	for _, tc := range []struct{ env, want string }{
 		{"", ""},
 		{"Captured-UA/1.0", "Captured-UA/1.0"},
@@ -89,5 +92,33 @@ func TestUpdateUserAgent(t *testing.T) {
 				t.Fatalf("calls = %d, want 3", calls)
 			}
 		})
+	}
+}
+
+func withTestRepo(t *testing.T, repo string) {
+	t.Helper()
+	old := Repo
+	Repo = repo
+	t.Cleanup(func() { Repo = old })
+}
+
+func TestFetchLatestFailsClosedWithoutConfiguredRepo(t *testing.T) {
+	old := Repo
+	Repo = ""
+	t.Cleanup(func() { Repo = old })
+	called := false
+	client := &http.Client{Transport: releaseTransport(func(*http.Request) (*http.Response, error) {
+		called = true
+		return nil, nil
+	})}
+	if _, err := FetchLatest(context.Background(), client); err == nil {
+		t.Fatal("empty release repo must disable updates")
+	}
+	if called {
+		t.Fatal("unconfigured repo must not contact any network endpoint")
+	}
+	Repo = "not a repo/with space"
+	if _, err := FetchLatest(context.Background(), client); err == nil || called {
+		t.Fatal("invalid release repo must disable updates without network access")
 	}
 }

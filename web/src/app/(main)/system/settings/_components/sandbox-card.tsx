@@ -26,6 +26,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useLiveTranslation } from "@/i18n/use-live-translation";
 import { api } from "@/lib/api";
+import { buildHostUpgradeCommands, resolveUpgradeTag } from "@/lib/host-upgrade-command";
 import type { SandboxContainerInfo, SandboxGlobalStatus } from "@/lib/types";
 
 function fmtBytes(n?: number): string {
@@ -56,7 +57,7 @@ export function SandboxCard() {
   const [saving, setSaving] = React.useState(false);
   const [pruning, setPruning] = React.useState(false);
   const [busyKey, setBusyKey] = React.useState("");
-  const [upgradeTag, setUpgradeTag] = React.useState("v0.3.35");
+  const [upgradeTag, setUpgradeTag] = React.useState("");
   const [copiedCmd, setCopiedCmd] = React.useState<"" | "git" | "sync">("");
   const [image, setImage] = React.useState("");
   const [memoryMB, setMemoryMB] = React.useState("2048");
@@ -110,20 +111,23 @@ export function SandboxCard() {
     api
       .version()
       .then((v) => {
-        const raw = (v.version ?? "").trim().replace(/^v(?=\d)/, "");
-        if (/^\d+\.\d+\.\d+$/.test(raw)) {
-          setUpgradeTag(`v${raw}`);
+        const resolved = resolveUpgradeTag(v.version);
+        if (resolved) {
+          setUpgradeTag(resolved);
         }
       })
       .catch(() => {
-        // keep default release tag fallback
+        // keep latest/main fallback
       });
   }, []);
 
-  const gitUpgradeCommand = `git pull --ff-only && ./update.sh --upgrade --tag ${upgradeTag} --skip-git-pull`;
-  const syncUpgradeCommand = `(set -e; mkdir -p scripts; if [ -f docker-compose.yml ]; then cp docker-compose.yml docker-compose.yml.bak; fi; for f in docker-compose.yml update.sh scripts/deploy-lib.sh scripts/artex-sandbox-firewall.sh; do curl -fsSL "https://raw.githubusercontent.com/RuoJi6/ARTEX/${upgradeTag}/$f" -o "$f"; done; chmod +x update.sh scripts/deploy-lib.sh scripts/artex-sandbox-firewall.sh) && ./update.sh --upgrade --tag ${upgradeTag} --skip-git-pull`;
+  const { gitCommand: gitUpgradeCommand, syncCommand: syncUpgradeCommand } = React.useMemo(
+    () => buildHostUpgradeCommands(upgradeTag),
+    [upgradeTag],
+  );
 
-  const handleCopyUpgradeCommand = async (kind: "git" | "sync", cmd: string) => {
+  const handleCopyUpgradeCommand = async (kind: "git" | "sync", cmd: string | null) => {
+    if (!cmd) return;
     try {
       await navigator.clipboard.writeText(cmd);
       setCopiedCmd(kind);
@@ -312,30 +316,39 @@ export function SandboxCard() {
                 </Button>
               </div>
             </div>
-            <div className="space-y-1">
-              <p className="font-medium text-foreground text-[11px]">
-                {L("非 Git 部署目录（自动同步编排与脚本）", "Non-Git deployment (syncs compose & scripts)")}
-              </p>
-              <div className="flex items-center justify-between gap-2 rounded border bg-background px-3 py-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <code className="overflow-x-auto font-mono text-foreground text-xs">{syncUpgradeCommand}</code>
+            {syncUpgradeCommand ? (
+              <div className="space-y-1">
+                <p className="font-medium text-foreground text-[11px]">
+                  {L("非 Git 部署目录（自动同步编排与脚本）", "Non-Git deployment (syncs compose & scripts)")}
+                </p>
+                <div className="flex items-center justify-between gap-2 rounded border bg-background px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <code className="overflow-x-auto font-mono text-foreground text-xs">{syncUpgradeCommand}</code>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 gap-1 px-2 text-xs"
+                    onClick={() => void handleCopyUpgradeCommand("sync", syncUpgradeCommand)}
+                  >
+                    {copiedCmd === "sync" ? (
+                      <CheckIcon className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <CopyIcon className="size-3.5" />
+                    )}
+                    {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制", "Copy")}
+                  </Button>
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 shrink-0 gap-1 px-2 text-xs"
-                  onClick={() => void handleCopyUpgradeCommand("sync", syncUpgradeCommand)}
-                >
-                  {copiedCmd === "sync" ? (
-                    <CheckIcon className="size-3.5 text-emerald-500" />
-                  ) : (
-                    <CopyIcon className="size-3.5" />
-                  )}
-                  {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制", "Copy")}
-                </Button>
               </div>
-            </div>
+            ) : (
+              <p className="rounded border border-dashed bg-background px-3 py-2 text-muted-foreground text-xs leading-relaxed">
+                {L(
+                  "本构建未配置发布仓库（ARTEX_UPDATE_REPO），已禁用非 git 脚本同步命令；请使用 Git clone 方式或在构建时配置发布仓库。",
+                  "This build has no release repository configured (ARTEX_UPDATE_REPO), so the non-Git script sync command is disabled. Use the Git clone option or rebuild with a release repository.",
+                )}
+              </p>
+            )}
           </div>
         ) : null}
 

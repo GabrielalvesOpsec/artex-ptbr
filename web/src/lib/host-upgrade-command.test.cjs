@@ -11,11 +11,21 @@ function loadModule() {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const exports = {};
-  vm.runInNewContext(compiled, { exports, URL, Set, Number }, { filename });
-  return exports;
+  const env = { NEXT_PUBLIC_ARTEX_REPO: "" };
+  vm.runInNewContext(compiled, { exports, URL, Set, Number, process: { env } }, { filename });
+  return { ...exports, env };
 }
 
-const { buildDockerHostUpgradeCommand, normalizeReleaseTag, shellSingleQuote, validateUpdateProxy } = loadModule();
+const {
+  buildDockerHostUpgradeCommand,
+  buildHostUpgradeCommands,
+  getConfiguredReleaseRepo,
+  normalizeReleaseTag,
+  resolveUpgradeTag,
+  shellSingleQuote,
+  validateUpdateProxy,
+  env: moduleEnv,
+} = loadModule();
 
 test("normalizeReleaseTag enforces v-prefixed official semver tags and rejects invalid or missing values", () => {
   assert.equal(normalizeReleaseTag("v0.3.38"), "v0.3.38");
@@ -135,4 +145,42 @@ test("invalid proxy values are rejected and never embedded into the shell comman
   });
   assert.equal(noLatestBadProxy.command, null);
   assert.equal(noLatestBadProxy.proxyError, "invalid_scheme");
+});
+
+test("resolveUpgradeTag normalizes release tags and rejects non-release values", () => {
+  assert.equal(resolveUpgradeTag("v0.3.41"), "v0.3.41");
+  assert.equal(resolveUpgradeTag("0.3.41"), "v0.3.41");
+  assert.equal(resolveUpgradeTag("v0.3.41-dirty"), "");
+  assert.equal(resolveUpgradeTag("dev"), "");
+  assert.equal(resolveUpgradeTag(undefined), "");
+});
+
+test("host upgrade sync command only uses an explicitly configured fork repository", () => {
+  const configured = buildHostUpgradeCommands("v0.3.41", "example/artex-ptbr");
+  assert.equal(configured.gitCommand, "git pull --ff-only && ./update.sh --upgrade --tag v0.3.41 --skip-git-pull");
+  assert.ok(configured.syncCommand.includes("https://raw.githubusercontent.com/example/artex-ptbr/v0.3.41/$f"));
+  assert.ok(configured.syncCommand.includes("./update.sh --upgrade --tag v0.3.41 --skip-git-pull"));
+  assert.equal(configured.syncCommand.includes("RuoJi6"), false);
+
+  const fallback = buildHostUpgradeCommands("dev", "example/artex-ptbr");
+  assert.ok(fallback.syncCommand.includes("raw.githubusercontent.com/example/artex-ptbr/main/$f"));
+  assert.ok(fallback.syncCommand.includes("./update.sh --upgrade --tag latest --skip-git-pull"));
+});
+
+test("host upgrade sync command fails closed without a valid repository", () => {
+  const empty = { NEXT_PUBLIC_ARTEX_REPO: "" };
+  Object.assign(moduleEnv, empty);
+  assert.equal(getConfiguredReleaseRepo(), "");
+  const missing = buildHostUpgradeCommands("v0.3.41");
+  assert.equal(missing.syncCommand, null);
+  assert.ok(missing.gitCommand.startsWith("git pull --ff-only"));
+
+  for (const bad of ["RuoJi6", "owner/repo/extra", "owner/repo; rm -rf /", "https://github.com/a/b", " "]) {
+    assert.equal(getConfiguredReleaseRepo(bad), "", bad);
+    assert.equal(buildHostUpgradeCommands("v0.3.41", bad).syncCommand, null, bad);
+  }
+  moduleEnv.NEXT_PUBLIC_ARTEX_REPO = "example/artex-ptbr";
+  assert.equal(getConfiguredReleaseRepo(), "example/artex-ptbr");
+  assert.ok(buildHostUpgradeCommands("v0.3.41").syncCommand.includes("example/artex-ptbr/v0.3.41/$f"));
+  moduleEnv.NEXT_PUBLIC_ARTEX_REPO = "";
 });

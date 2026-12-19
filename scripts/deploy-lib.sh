@@ -508,6 +508,23 @@ preflight_docker(){
   fi
 }
 
+# 打印从发布仓库同步 docker-compose.yml 的命令。ARTEX_RELEASE_REPO 必须由部署者显式
+# 指定（owner/repo）；未配置时绝不默认拉取上游仓库脚本，避免把未加固的编排覆盖进来。
+print_compose_sync_hint(){
+  local file="${1:-docker-compose.yml}" tag_hint="${2:-main}" repo="${ARTEX_RELEASE_REPO:-}"
+  [ -n "$tag_hint" ] && [ "$tag_hint" != "latest" ] || tag_hint="main"
+  if printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+    printf '  cp %s %s.bak && curl -fsSL https://raw.githubusercontent.com/%s/%s/docker-compose.yml -o %s\n' \
+      "$file" "$file" "$repo" "$tag_hint" "$file" >&2
+  elif [ "$ARTEX_SCRIPT_LANG" = "zh" ]; then
+    printf '  cp %s %s.bak && cp /path/to/fork/docker-compose.yml %s  # 请设置 ARTEX_RELEASE_REPO=owner/repo\n' \
+      "$file" "$file" "$file" >&2
+  else
+    printf '  cp %s %s.bak && cp /path/to/fork/docker-compose.yml %s  # set ARTEX_RELEASE_REPO=owner/repo\n' \
+      "$file" "$file" "$file" >&2
+  fi
+}
+
 # 校验 docker-compose.yml 是否为新版沙箱隔离拓扑（防止误用旧版 2 服务编排导致静默回退本地模式）
 validate_sandbox_compose(){
   local file="${1:-$COMPOSE_FILE}" tag_hint="${2:-main}"
@@ -523,8 +540,7 @@ validate_sandbox_compose(){
            "Detected legacy single-container ${file} (missing docker-socket-proxy / artex-gateway / ARTEX_SANDBOX_MODE); continuing would leave ARTEX in local mode."
     warn_l "请先更新 ${file} 再重试（git 部署请先执行 git pull --ff-only；非 git 部署可执行）：" \
            "Update ${file} first and retry (run 'git pull --ff-only' for git clones, or for non-git deployments run):"
-    printf '  cp %s %s.bak && curl -fsSL https://raw.githubusercontent.com/RuoJi6/ARTEX/%s/docker-compose.yml -o %s\n' \
-      "$file" "$file" "$tag_hint" "$file" >&2
+    print_compose_sync_hint "$file" "$tag_hint"
     die_l "已中止升级，避免误用旧版编排文件。" "Aborted to prevent running with an outdated compose file."
   fi
   if grep -Eq 'tecnativa/docker-socket-proxy' "$file" \
@@ -533,8 +549,7 @@ validate_sandbox_compose(){
            "Detected outdated ${file} using unauthenticated docker-socket-proxy; sync the latest ${file} before upgrading."
     warn_l "请先更新 ${file} 再重试（git 部署请先执行 git pull --ff-only；非 git 部署可执行）：" \
            "Update ${file} first and retry (run 'git pull --ff-only' for git clones, or for non-git deployments run):"
-    printf '  cp %s %s.bak && curl -fsSL https://raw.githubusercontent.com/RuoJi6/ARTEX/%s/docker-compose.yml -o %s\n' \
-      "$file" "$file" "$tag_hint" "$file" >&2
+    print_compose_sync_hint "$file" "$tag_hint"
     die_l "已中止升级，避免沿用不安全的 Docker 代理配置。" "Aborted to avoid running with an unhardened Docker proxy configuration."
   fi
   if awk '

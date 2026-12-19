@@ -44,6 +44,7 @@ func TestDirectClientIgnoresEnvironmentProxy(t *testing.T) {
 // Exercise real HTTP CONNECT routing for metadata, checksum and archive requests.
 // The proxy returns a sentinel error; none of these requests may fall back direct.
 func TestUpdateRequestsUseProxy(t *testing.T) {
+	withTestRepo(t, "RuoJi6/ARTEX")
 	var hosts []string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodConnect {

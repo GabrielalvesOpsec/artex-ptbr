@@ -383,7 +383,7 @@ assert_eq "$(cd "$WORK" && . ./scripts/deploy-lib.sh && env_get ARTEX_HOST_DATA_
 [ -n "$(cd "$WORK" && . ./scripts/deploy-lib.sh && env_get ARTEX_DOCKER_PROXY_TOKEN .env)" ] || fail "ARTEX_DOCKER_PROXY_TOKEN not generated"
 [ -w "$WORK/data/tasks/5/findings/note.txt" ] || fail "migrated task file not writable"
 # Outside symlink target must still be 0400
-outside_perm="$(stat -f '%Lp' "$OUTSIDE_FILE" 2>/dev/null || stat -c '%a' "$OUTSIDE_FILE")"
+outside_perm="$(stat -c '%a' "$OUTSIDE_FILE" 2>/dev/null || stat -f '%Lp' "$OUTSIDE_FILE")"
 assert_eq "$outside_perm" "400" "symlink target permissions must not be modified"
 snap_upg="$(cat "$WORK/.artex-deploy/latest")"
 assert_contains "$WORK/.artex-deploy/snapshots/$snap_upg/meta.env" "ARTEX_IMAGE_REF=ruoji6/artex:v0.3.32" "upgrade snapshot records v0.3.32 image"
@@ -455,16 +455,23 @@ services:
   artex:
     image: ruoji6/artex:v0.3.32
 YML
-if ( cd "$LEGACY_COMPOSE" && ARTEX_LANG= TZ=Asia/Shanghai ./update.sh --upgrade --tag v0.3.35 --skip-git-pull --yes 2>"$TMP_DIR/legacy-zh.err" ); then
+if ( cd "$LEGACY_COMPOSE" && ARTEX_LANG= TZ=Asia/Shanghai ARTEX_RELEASE_REPO=example/artex-ptbr ./update.sh --upgrade --tag v0.3.35 --skip-git-pull --yes 2>"$TMP_DIR/legacy-zh.err" ); then
   fail "legacy 2-service docker-compose.yml should be rejected (zh)"
 fi
 assert_contains "$TMP_DIR/legacy-zh.err" "旧版单容器编排" "zh error mentions legacy compose"
-assert_contains "$TMP_DIR/legacy-zh.err" "RuoJi6/ARTEX/v0.3.35/docker-compose.yml" "zh error includes exact sync URL"
-if ( cd "$LEGACY_COMPOSE" && ARTEX_LANG= TZ=UTC ./update.sh --upgrade --tag v0.3.35 --skip-git-pull --yes 2>"$TMP_DIR/legacy-en.err" ); then
+assert_contains "$TMP_DIR/legacy-zh.err" "example/artex-ptbr/v0.3.35/docker-compose.yml" "zh error includes configured fork sync URL"
+if ( cd "$LEGACY_COMPOSE" && ARTEX_LANG= TZ=UTC ARTEX_RELEASE_REPO=example/artex-ptbr ./update.sh --upgrade --tag v0.3.35 --skip-git-pull --yes 2>"$TMP_DIR/legacy-en.err" ); then
   fail "legacy 2-service docker-compose.yml should be rejected (en)"
 fi
 assert_contains "$TMP_DIR/legacy-en.err" "Detected legacy single-container" "en error mentions legacy compose"
-assert_contains "$TMP_DIR/legacy-en.err" "RuoJi6/ARTEX/v0.3.35/docker-compose.yml" "en error includes exact sync URL"
+assert_contains "$TMP_DIR/legacy-en.err" "example/artex-ptbr/v0.3.35/docker-compose.yml" "en error includes configured fork sync URL"
+if ( cd "$LEGACY_COMPOSE" && ARTEX_LANG=en TZ=UTC ARTEX_RELEASE_REPO= ./update.sh --upgrade --tag v0.3.35 --skip-git-pull --yes 2>"$TMP_DIR/legacy-norepo.err" ); then
+  fail "legacy 2-service docker-compose.yml should be rejected without release repo"
+fi
+assert_contains "$TMP_DIR/legacy-norepo.err" "set ARTEX_RELEASE_REPO=owner/repo" "unset release repo prints local sync hint"
+if grep -Fq "raw.githubusercontent.com/RuoJi6/ARTEX" "$TMP_DIR/legacy-norepo.err"; then
+  fail "unset release repo must not print the upstream repository URL"
+fi
 pass "legacy docker-compose.yml rejection + compose snapshot backup"
 
 # 4. Sandbox subnet auto-selection (no manual .env editing required)

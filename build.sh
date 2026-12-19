@@ -18,6 +18,8 @@
 #   ARTEX_SKIP_FRONTEND=1             Reuse server/webui/dist (for CI artifact builds).
 #   ARTEX_SKIP_NPM_CI=1               Skip npm ci while rebuilding the frontend.
 #   ARTEX_GOSUMDB=sum.golang.org      Go checksum database.
+#   ARTEX_UPDATE_REPO=owner/repo      Release repository baked into in-app updates
+#                                     (empty = online update disabled, fail closed).
 set -euo pipefail
 
 cd "$(cd "$(dirname "$0")" && pwd)"
@@ -115,6 +117,18 @@ if [ -z "${ARTEX_BUILD_VERSION:-}" ]; then
 fi
 # Release tags are commonly passed as v0.3.3; keep the binary version consistent.
 ARTEX_BUILD_VERSION="${ARTEX_BUILD_VERSION#v}"
+ARTEX_UPDATE_REPO="${ARTEX_UPDATE_REPO:-}"
+UPDATE_LDFLAGS=""
+if [ -n "$ARTEX_UPDATE_REPO" ]; then
+  if ! printf '%s' "$ARTEX_UPDATE_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+    die_l "ARTEX_UPDATE_REPO 格式无效（应为 owner/repo）" "Invalid ARTEX_UPDATE_REPO (expected owner/repo)"
+  fi
+  UPDATE_LDFLAGS="-X github.com/Autumn-27/artex/selfupdate.Repo=${ARTEX_UPDATE_REPO}"
+  export NEXT_PUBLIC_ARTEX_REPO="$ARTEX_UPDATE_REPO"
+else
+  warn_l "未设置 ARTEX_UPDATE_REPO：一键在线更新与前端发布源同步已禁用（fail closed）。" \
+         "ARTEX_UPDATE_REPO is unset: in-app updates and release-source sync are disabled (fail closed)."
+fi
 ARTEX_OUTPUT_DIR="${ARTEX_OUTPUT_DIR:-dist}"
 ARTEX_PACKAGE_DIR="${ARTEX_PACKAGE_DIR:-$ARTEX_OUTPUT_DIR}"
 ARTEX_UPX_ARGS="${ARTEX_UPX_ARGS:---best --lzma}"
@@ -235,7 +249,7 @@ build_target() {
   go build \
     -tags embedui \
     -trimpath \
-    -ldflags "-s -w -buildid= -X main.version=${ARTEX_BUILD_VERSION}" \
+    -ldflags "-s -w -buildid= -X main.version=${ARTEX_BUILD_VERSION} ${UPDATE_LDFLAGS}" \
     -o "$output" \
     ./cmd/artex
 

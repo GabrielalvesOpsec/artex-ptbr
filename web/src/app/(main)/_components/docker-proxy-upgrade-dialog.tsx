@@ -18,32 +18,9 @@ import {
 } from "@/components/ui/dialog";
 import { useLiveTranslation } from "@/i18n/use-live-translation";
 import { api } from "@/lib/api";
+import { buildHostUpgradeCommands, resolveUpgradeTag } from "@/lib/host-upgrade-command";
 
 const DISMISS_KEY = "artex.dismiss_docker_proxy_upgrade";
-
-export function resolveUpgradeTag(version?: string | null): string {
-  const raw = (version ?? "").trim().replace(/^v(?=\d)/, "");
-  return /^\d+\.\d+\.\d+$/.test(raw) ? `v${raw}` : "";
-}
-
-export function buildHostUpgradeCommands(tag: string) {
-  const isSemver = /^v\d+\.\d+\.\d+$/.test(tag);
-  const imageTag = isSemver ? tag : "latest";
-  const rawRef = isSemver ? tag : "main";
-  const gitCommand = `git pull --ff-only && ./update.sh --upgrade --tag ${imageTag} --skip-git-pull`;
-  const syncCommand = [
-    "(",
-    "  set -e",
-    "  mkdir -p scripts",
-    "  if [ -f docker-compose.yml ]; then cp docker-compose.yml docker-compose.yml.bak; fi",
-    "  for f in docker-compose.yml update.sh scripts/deploy-lib.sh scripts/artex-sandbox-firewall.sh; do",
-    `    curl -fsSL "https://raw.githubusercontent.com/RuoJi6/ARTEX/${rawRef}/$f" -o "$f"`,
-    "  done",
-    "  chmod +x update.sh scripts/deploy-lib.sh scripts/artex-sandbox-firewall.sh",
-    `) && ./update.sh --upgrade --tag ${imageTag} --skip-git-pull`,
-  ].join("\n");
-  return { gitCommand, syncCommand };
-}
 
 function readDismissed(): boolean {
   try {
@@ -172,35 +149,44 @@ export function DockerProxyUpgradeDialog() {
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <p className="font-medium text-foreground text-xs">
+          {syncCommand ? (
+            <div className="space-y-1.5">
+              <p className="font-medium text-foreground text-xs">
+                {L(
+                  "方式二：非 git 部署目录（自动备份旧编排并同步最新脚本）",
+                  "Option 2: Non-Git deployment (backs up compose and syncs latest scripts)",
+                )}
+              </p>
+              <div className="flex items-start justify-between gap-3 rounded-md border bg-muted/40 px-3 py-2.5">
+                <div className="flex min-w-0 items-start gap-2">
+                  <TerminalIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <pre className="overflow-x-auto font-mono text-foreground text-xs leading-relaxed">
+                    <code>{syncCommand}</code>
+                  </pre>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+                  onClick={() => void handleCopy("sync", syncCommand)}
+                >
+                  {copiedCmd === "sync" ? (
+                    <CheckIcon className="size-3.5 text-emerald-500" />
+                  ) : (
+                    <CopyIcon className="size-3.5" />
+                  )}
+                  {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制命令", "Copy")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <p className="rounded-md border border-dashed bg-muted/30 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
               {L(
-                "方式二：非 git 部署目录（自动备份旧编排并同步最新脚本）",
-                "Option 2: Non-Git deployment (backs up compose and syncs latest scripts)",
+                "本构建未配置发布仓库（ARTEX_UPDATE_REPO），已禁用非 git 脚本同步命令；请使用方式一，或在构建时配置发布仓库。",
+                "This build has no release repository configured (ARTEX_UPDATE_REPO), so the non-Git script sync command is disabled. Use Option 1 or rebuild with a release repository.",
               )}
             </p>
-            <div className="flex items-start justify-between gap-3 rounded-md border bg-muted/40 px-3 py-2.5">
-              <div className="flex min-w-0 items-start gap-2">
-                <TerminalIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <pre className="overflow-x-auto font-mono text-foreground text-xs leading-relaxed">
-                  <code>{syncCommand}</code>
-                </pre>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
-                onClick={() => void handleCopy("sync", syncCommand)}
-              >
-                {copiedCmd === "sync" ? (
-                  <CheckIcon className="size-3.5 text-emerald-500" />
-                ) : (
-                  <CopyIcon className="size-3.5" />
-                )}
-                {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制命令", "Copy")}
-              </Button>
-            </div>
-          </div>
+          )}
 
           <p className="text-muted-foreground text-xs">
             {L(

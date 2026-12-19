@@ -48,9 +48,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useLiveTranslation } from "@/i18n/use-live-translation";
 import { api } from "@/lib/api";
+import { buildHostUpgradeCommands, resolveUpgradeTag } from "@/lib/host-upgrade-command";
 import type { SandboxContainerInfo, SandboxGlobalStatus } from "@/lib/types";
 
-import { buildHostUpgradeCommands, resolveUpgradeTag } from "../../_components/docker-proxy-upgrade-dialog";
 
 function fmtBytes(n?: number): string {
   if (!n || n <= 0) return "0 B";
@@ -474,35 +474,44 @@ export default function SandboxPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <p className="font-medium text-foreground text-xs">
+            {syncUpgradeCommand ? (
+              <div className="space-y-1.5">
+                <p className="font-medium text-foreground text-xs">
+                  {L(
+                    "方式二：非 git 部署目录（仅含 docker-compose.yml 与 .env，自动备份并同步新版编排与脚本）",
+                    "Option 2: Non-Git deployment (backs up docker-compose.yml and syncs latest compose & scripts)",
+                  )}
+                </p>
+                <div className="flex items-start justify-between gap-3 rounded-md border bg-background px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <TerminalIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <pre className="overflow-x-auto font-mono text-foreground text-xs leading-relaxed">
+                      <code>{syncUpgradeCommand}</code>
+                    </pre>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+                    onClick={() => void handleCopyUpgradeCommand("sync", syncUpgradeCommand)}
+                  >
+                    {copiedCmd === "sync" ? (
+                      <CheckIcon className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <CopyIcon className="size-3.5" />
+                    )}
+                    {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制命令", "Copy")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-md border border-dashed bg-muted/30 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
                 {L(
-                  "方式二：非 git 部署目录（仅含 docker-compose.yml 与 .env，自动备份并同步新版编排与脚本）",
-                  "Option 2: Non-Git deployment (backs up docker-compose.yml and syncs latest compose & scripts)",
+                  "本构建未配置发布仓库（ARTEX_UPDATE_REPO），已禁用非 git 脚本同步命令；请使用方式一，或在构建时配置发布仓库。",
+                  "This build has no release repository configured (ARTEX_UPDATE_REPO), so the non-Git script sync command is disabled. Use Option 1 or rebuild with a release repository.",
                 )}
               </p>
-              <div className="flex items-start justify-between gap-3 rounded-md border bg-background px-3.5 py-2.5">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <TerminalIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  <pre className="overflow-x-auto font-mono text-foreground text-xs leading-relaxed">
-                    <code>{syncUpgradeCommand}</code>
-                  </pre>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
-                  onClick={() => void handleCopyUpgradeCommand("sync", syncUpgradeCommand)}
-                >
-                  {copiedCmd === "sync" ? (
-                    <CheckIcon className="size-3.5 text-emerald-500" />
-                  ) : (
-                    <CopyIcon className="size-3.5" />
-                  )}
-                  {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制命令", "Copy")}
-                </Button>
-              </div>
-            </div>
+            )}
 
             <p className="text-muted-foreground text-xs leading-relaxed">
               {L(
@@ -556,35 +565,44 @@ export default function SandboxPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <p className="font-medium text-foreground text-xs">
+            {syncUpgradeCommand ? (
+              <div className="space-y-1.5">
+                <p className="font-medium text-foreground text-xs">
+                  {L(
+                    "方式二：非 git 部署目录（自动备份并同步新版编排与脚本）",
+                    "Option 2: Non-Git deployment (backs up docker-compose.yml and syncs latest compose & scripts)",
+                  )}
+                </p>
+                <div className="flex items-start justify-between gap-3 rounded-md border bg-background px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <TerminalIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <pre className="overflow-x-auto font-mono text-foreground text-xs leading-relaxed">
+                      <code>{syncUpgradeCommand}</code>
+                    </pre>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+                    onClick={() => void handleCopyUpgradeCommand("sync", syncUpgradeCommand)}
+                  >
+                    {copiedCmd === "sync" ? (
+                      <CheckIcon className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <CopyIcon className="size-3.5" />
+                    )}
+                    {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制命令", "Copy")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-md border border-dashed bg-muted/30 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
                 {L(
-                  "方式二：非 git 部署目录（自动备份并同步新版编排与脚本）",
-                  "Option 2: Non-Git deployment (backs up docker-compose.yml and syncs latest compose & scripts)",
+                  "本构建未配置发布仓库（ARTEX_UPDATE_REPO），已禁用非 git 脚本同步命令；请使用方式一，或在构建时配置发布仓库。",
+                  "This build has no release repository configured (ARTEX_UPDATE_REPO), so the non-Git script sync command is disabled. Use Option 1 or rebuild with a release repository.",
                 )}
               </p>
-              <div className="flex items-start justify-between gap-3 rounded-md border bg-background px-3.5 py-2.5">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <TerminalIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  <pre className="overflow-x-auto font-mono text-foreground text-xs leading-relaxed">
-                    <code>{syncUpgradeCommand}</code>
-                  </pre>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
-                  onClick={() => void handleCopyUpgradeCommand("sync", syncUpgradeCommand)}
-                >
-                  {copiedCmd === "sync" ? (
-                    <CheckIcon className="size-3.5 text-emerald-500" />
-                  ) : (
-                    <CopyIcon className="size-3.5" />
-                  )}
-                  {copiedCmd === "sync" ? L("已复制", "Copied") : L("复制命令", "Copy")}
-                </Button>
-              </div>
-            </div>
+            )}
           </CardContent>
         </Card>
       ) : null}

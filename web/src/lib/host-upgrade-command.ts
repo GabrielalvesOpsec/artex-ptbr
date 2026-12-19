@@ -2,6 +2,7 @@ export type UpdateProxyErrorCode = "invalid_format" | "invalid_scheme" | "invali
 
 const ALLOWED_SCHEMES: Record<string, true> = { "http:": true, "https:": true, "socks5:": true, "socks5h:": true };
 const OFFICIAL_RELEASE_RE = /^[vV]?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+const RELEASE_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
  * Normalizes an official release version (e.g. "0.3.38" or "v0.3.38") to a canonical
@@ -12,6 +13,52 @@ export function normalizeReleaseTag(version?: string | null): string | null {
   const match = OFFICIAL_RELEASE_RE.exec(trimmed);
   if (!match) return null;
   return `v${match[1]}`;
+}
+export function resolveUpgradeTag(version?: string | null): string {
+  const raw = (version ?? "").trim().replace(/^v(?=\d)/, "");
+  return /^\d+\.\d+\.\d+$/.test(raw) ? `v${raw}` : "";
+}
+
+// Release repository compiled into the web bundle by build.sh
+// (ARTEX_UPDATE_REPO -> NEXT_PUBLIC_ARTEX_REPO). Empty means this fork build
+// has no release source configured, so script-sync commands are withheld.
+export function getConfiguredReleaseRepo(raw = process.env.NEXT_PUBLIC_ARTEX_REPO ?? ""): string {
+  const repo = raw.trim();
+  return RELEASE_REPO_RE.test(repo) ? repo : "";
+}
+
+export interface HostUpgradeCommands {
+  gitCommand: string;
+  syncCommand: string | null;
+}
+
+/**
+ * Commands shown on the host-upgrade prompts. The git path relies on the
+ * operator's git remote; the non-git sync path only uses an explicitly
+ * configured fork repository and never falls back to the upstream project.
+ */
+export function buildHostUpgradeCommands(
+  versionOrTag: string,
+  repo: string | null | undefined = getConfiguredReleaseRepo(),
+): HostUpgradeCommands {
+  const tag = resolveUpgradeTag(versionOrTag);
+  const imageTag = tag || "latest";
+  const rawRef = tag || "main";
+  const gitCommand = `git pull --ff-only && ./update.sh --upgrade --tag ${imageTag} --skip-git-pull`;
+  const cleanRepo = (repo ?? "").trim();
+  if (!RELEASE_REPO_RE.test(cleanRepo)) return { gitCommand, syncCommand: null };
+  const syncCommand = [
+    "(",
+    "  set -e",
+    "  mkdir -p scripts",
+    "  if [ -f docker-compose.yml ]; then cp docker-compose.yml docker-compose.yml.bak; fi",
+    "  for f in docker-compose.yml update.sh scripts/deploy-lib.sh scripts/artex-sandbox-firewall.sh; do",
+    `    curl -fsSL "https://raw.githubusercontent.com/${cleanRepo}/${rawRef}/$f" -o "$f"`,
+    "  done",
+    "  chmod +x update.sh scripts/deploy-lib.sh scripts/artex-sandbox-firewall.sh",
+    `) && ./update.sh --upgrade --tag ${imageTag} --skip-git-pull`,
+  ].join("\n");
+  return { gitCommand, syncCommand };
 }
 function hasWhitespaceOrControlChar(s: string): boolean {
   for (let i = 0; i < s.length; i++) {
