@@ -101,27 +101,86 @@ func EnsureTempEnv(workDir string, extra []string) []string {
 	return out
 }
 
-// controlPlaneSecretEnv are infrastructure credentials the ARTEX control plane
-// holds but that no agent-launched child process (local Bash, local MCP stdio
-// servers, custom command tools) ever needs. Leaking them hands an agent the
-// database, the Docker API proxy or the gateway API.
+// controlPlaneSecretEnv are infrastructure and LLM credentials the ARTEX
+// control plane holds but that no agent-launched child process (local Bash,
+// local MCP stdio servers, custom command tools) ever needs. Leaking them hands
+// an agent the database, the Docker API proxy, the gateway API, or billable
+// model provider keys.
 var controlPlaneSecretEnv = map[string]bool{
 	"ARTEX_PG_DSN":             true,
+	"ARTEX_PG_APP_PASSWORD":    true,
 	"ARTEX_DOCKER_PROXY_TOKEN": true,
 	"ARTEX_GATEWAY_TOKEN":      true,
 	"POSTGRES_PASSWORD":        true,
-	"ARTEX_PG_APP_PASSWORD":    true,
+	"ANTHROPIC_API_KEY":        true,
+	"OPENAI_API_KEY":           true,
+	"GEMINI_API_KEY":           true,
+	"GOOGLE_API_KEY":           true,
+	"AZURE_OPENAI_API_KEY":     true,
+	"DEEPSEEK_API_KEY":         true,
+	"OPENROUTER_API_KEY":       true,
 }
 
-// ScrubSecrets returns env without control-plane infrastructure credentials.
+var secretEnvPrefixes = []string{
+	"ARTEX_PG_",
+	"ARTEX_LLM_",
+	"ARTEX_DOCKER_PROXY_",
+	"POSTGRES_",
+	"AWS_",
+	"AZURE_",
+	"GCP_",
+	"GOOGLE_",
+	"OPENAI_",
+	"ANTHROPIC_",
+	"GEMINI_",
+	"DEEPSEEK_",
+	"OPENROUTER_",
+}
+
+var secretEnvSuffixes = []string{
+	"_API_KEY",
+	"_APIKEY",
+	"_ACCESS_KEY",
+	"_SECRET_KEY",
+	"_PRIVATE_KEY",
+	"_TOKEN",
+	"_SECRET",
+	"_PASSWORD",
+	"_PASSWD",
+	"_CREDENTIALS",
+	"_DATABASE_URL",
+	"_DSN",
+}
+
+func isSecretEnvKey(key string) bool {
+	if runtime.GOOS == "windows" {
+		key = strings.ToUpper(key)
+	}
+	if controlPlaneSecretEnv[key] {
+		return true
+	}
+	for _, prefix := range secretEnvPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	for _, suffix := range secretEnvSuffixes {
+		if strings.HasSuffix(key, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ScrubSecrets returns env without control-plane, cloud, and LLM credentials.
+// Matching is intentionally conservative: losing a non-secret provider setting
+// in a child process is safer than forwarding a billable key or infrastructure
+// password into agent-controlled Bash/MCP/tool execution.
 func ScrubSecrets(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		if runtime.GOOS == "windows" {
-			k = strings.ToUpper(k)
-		}
-		if controlPlaneSecretEnv[k] {
+		if isSecretEnvKey(k) {
 			continue
 		}
 		out = append(out, kv)
