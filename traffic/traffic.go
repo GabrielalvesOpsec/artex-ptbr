@@ -175,27 +175,28 @@ type Traffic struct {
 	// through (nil = dial targets directly). Both the intercepted and the
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
-	upstream        atomic.Pointer[url.URL]
-	upstreamMu      sync.RWMutex
-	upstreamFailure func(error)
-	ssrf            atomic.Pointer[ssrfGuard]
-	blacklist       atomic.Pointer[egressBlacklist]
-	blockLog        *blockEventLog
-	attrMu           sync.RWMutex
-	sourceResolver   SourceResolver
-	taskBlacklistFn  TaskBlacklistChecker
-	upstreamResolver UpstreamResolver
-	gatewayToken     string
-	udpPolicy        string
-	dnsUpstream      string
+	upstream          atomic.Pointer[url.URL]
+	upstreamMu        sync.RWMutex
+	upstreamFailure   func(error)
+	ssrf              atomic.Pointer[ssrfGuard]
+	blacklist         atomic.Pointer[egressBlacklist]
+	blockLog          *blockEventLog
+	attrMu            sync.RWMutex
+	sourceResolver    SourceResolver
+	taskBlacklistFn   TaskBlacklistChecker
+	upstreamResolver  UpstreamResolver
+	gatewayToken      string
+	udpPolicy         string
+	dnsUpstream       string
 	storeErrorTraffic atomic.Bool
-	ssrfCfg          *SSRFGuardConfig
-	dnsCache         *dnsReverseCache
-	nfWrites         atomic.Int64
-	dnsWrites        atomic.Int64
-	flowAttr         sync.Map // uuid.UUID -> SourceIdentity
-	connAttr         sync.Map // remoteAddr(string) -> connAttrEntry
+	ssrfCfg           *SSRFGuardConfig
+	dnsCache          *dnsReverseCache
+	nfWrites          atomic.Int64
+	dnsWrites         atomic.Int64
+	flowAttr          sync.Map // uuid.UUID -> SourceIdentity
+	connAttr          sync.Map // remoteAddr(string) -> connAttrEntry
 }
+
 // EnableSSRFGuard installs an outbound destination filter on the recording
 // proxy so sandboxed workloads cannot pivot to localhost, cloud metadata, or
 // ARTEX's own management/database endpoints.
@@ -214,6 +215,19 @@ func (t *Traffic) EnableSSRFGuard(cfg SSRFGuardConfig) {
 	t.ssrfCfg = &cp
 	t.attrMu.Unlock()
 	t.ssrf.Store(newSSRFGuard(cfg))
+}
+
+// DialContext is the direct-dial hook installed into go-mitmproxy. It enforces
+// the active SSRF policy and pins the connection to the validated IP literal so
+// a second DNS lookup cannot rebind the target between check and connect.
+func (t *Traffic) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if t == nil {
+		return (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
+	}
+	if g := t.ssrf.Load(); g != nil {
+		return g.DialContext(ctx, network, addr)
+	}
+	return (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
 }
 
 // CheckDestination returns a non-empty reason when the active SSRF guard would
@@ -259,6 +273,7 @@ func Open(dir, addr string) (*Traffic, error) {
 		Addr:        addr,
 		SslInsecure: true,
 		CaRootPath:  filepath.Join(dir, "_ca"),
+		DialContext: t.DialContext,
 	})
 	if err != nil {
 		db.Close()
@@ -1466,6 +1481,7 @@ func (t *Traffic) HostsForTask(ownerTaskID string, scope []string) ([]HostCount,
 	}
 	return out, rows.Err()
 }
+
 // Count returns total recorded exchanges.
 func (t *Traffic) Count() (int, error) {
 	var n int

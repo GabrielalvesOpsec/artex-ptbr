@@ -1,12 +1,14 @@
 package traffic
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // SSRFGuardConfig controls which destinations the recording proxy refuses to dial.
@@ -188,20 +190,26 @@ func linuxDefaultGatewayIPv4() net.IP {
 	return nil
 }
 
-// Check returns a non-empty denial reason if rawHost (host or host:port) is blocked.
-func (g *ssrfGuard) Check(rawHost string) string {
-	if g == nil {
-		return ""
+// lookupIPAddr and guardTestDial are swappable in tests to exercise
+// DNS-rebinding and IP-pinning scenarios.
+var (
+	lookupIPAddr  = net.DefaultResolver.LookupIPAddr
+	guardTestDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
 	}
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	if !g.enabled {
-		return ""
-	}
-	host, port := splitHostAndPort(rawHost)
+)
+
+func normalizeTargetHost(rawHost string) (host, port string) {
+	host, port = splitHostAndPort(rawHost)
 	host = strings.ToLower(strings.TrimSpace(host))
 	host = strings.TrimPrefix(host, "[")
 	host = strings.TrimSuffix(host, "]")
+	return host, port
+}
+
+// precheckHostLocked validates host-only rules and IP literals. Callers must
+// hold g.mu for reading.
+func (g *ssrfGuard) precheckHostLocked(host, port string) string {
 	if host == "" {
 		return "empty target host"
 	}
@@ -217,6 +225,27 @@ func (g *ssrfGuard) Check(rawHost string) string {
 		}
 		return g.checkInfraPort(ip, port)
 	}
+	return ""
+}
+
+// Check returns a non-empty denial reason if rawHost (host or host:port) is blocked.
+func (g *ssrfGuard) Check(rawHost string) string {
+	if g == nil {
+		return ""
+	}
+	host, port := normalizeTargetHost(rawHost)
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if !g.enabled {
+		return ""
+	}
+	if reason := g.precheckHostLocked(host, port); reason != "" {
+		return reason
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		// A literal IP was already fully checked by precheckHostLocked.
+		return ""
+	}
 	// Resolve hostname to guard against DNS rebinding / internal Docker DNS names.
 	ips, err := net.LookupIP(host)
 	if err != nil {
@@ -231,6 +260,105 @@ func (g *ssrfGuard) Check(rawHost string) string {
 		}
 	}
 	return ""
+}
+
+// DialContext resolves addr once, rejects it if any resolved IP is blocked,
+// and dials the validated IP literal. This eliminates the DNS-rebinding window
+// between the policy check and the outbound TCP connect.
+func (g *ssrfGuard) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if network == "" {
+		network = "tcp"
+	}
+	dial := func(target string) (net.Conn, error) {
+		return guardTestDial(ctx, network, target)
+	}
+	if g == nil {
+		return dial(addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	host, _ = normalizeTargetHost(host)
+	if host == "" {
+		return nil, fmt.Errorf("blocked by ARTEX proxy SSRF guard: empty target host")
+	}
+
+	g.mu.RLock()
+	enabled := g.enabled
+	reason := ""
+	if enabled {
+		reason = g.precheckHostLocked(host, port)
+	}
+	g.mu.RUnlock()
+	if !enabled {
+		return dial(addr)
+	}
+	if reason != "" {
+		return nil, fmt.Errorf("blocked by ARTEX proxy SSRF guard: %s", reason)
+	}
+
+	var ips []net.IP
+	if literal := net.ParseIP(host); literal != nil {
+		ips = []net.IP{literal}
+	} else {
+		addrs, err := lookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s: %w", host, err)
+		}
+		for _, a := range addrs {
+			if a.IP != nil {
+				ips = append(ips, a.IP)
+			}
+		}
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no addresses for %s", host)
+	}
+
+	// Re-check the resolved addresses against the current policy snapshot before
+	// connecting. Every address must pass: a hostname resolving to both a public
+	// and an internal address is rejected as a whole.
+	g.mu.RLock()
+	if !g.enabled {
+		g.mu.RUnlock()
+		return dial(addr)
+	}
+	if reason := g.precheckHostLocked(host, port); reason != "" {
+		g.mu.RUnlock()
+		return nil, fmt.Errorf("blocked by ARTEX proxy SSRF guard: %s", reason)
+	}
+	for _, ip := range ips {
+		if reason := g.checkIP(ip); reason != "" {
+			g.mu.RUnlock()
+			return nil, fmt.Errorf("blocked by ARTEX proxy SSRF guard: %s (resolved from %s)", reason, host)
+		}
+		if reason := g.checkInfraPort(ip, port); reason != "" {
+			g.mu.RUnlock()
+			return nil, fmt.Errorf("blocked by ARTEX proxy SSRF guard: %s", reason)
+		}
+	}
+	g.mu.RUnlock()
+
+	var lastErr error
+	for _, ip := range ips {
+		ip = normalizeIP(ip)
+		if ip == nil {
+			continue
+		}
+		conn, err := dial(net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no usable addresses for %s", host)
+	}
+	return nil, lastErr
 }
 
 func splitHostAndPort(raw string) (string, string) {
