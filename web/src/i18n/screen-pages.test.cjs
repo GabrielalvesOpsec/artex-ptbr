@@ -103,6 +103,12 @@ test("all main pages render English fixed labels and switch back", async () => {
     if (english.trim()) assert.notEqual(chinese, english, route);
     await i18n.changeLanguage("en");
     assert.equal(visible(render(Page)), english, route);
+    await i18n.changeLanguage("pt-BR");
+    const ptbr = visible(render(Page));
+    if (english.trim()) {
+      assert.doesNotMatch(ptbr, /[\p{Script=Han}]/u, `${route}: pt-BR has Han`);
+      assert.doesNotMatch(ptbr, /screen\.[a-z\d]{14}/, `${route}: pt-BR screen hash`);
+    }
   }
 });
 test("all task detail tabs render their English fixed UI", async () => {

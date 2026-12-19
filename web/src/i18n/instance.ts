@@ -9,7 +9,8 @@ export function createAppI18n() {
   void instance.use(initReactI18next).init({
     resources,
     lng: DEFAULT_LOCALE,
-    fallbackLng: DEFAULT_LOCALE,
+    // Chaves ausentes em pt-BR caem em en (fail-closed para o idioma padrao).
+    fallbackLng: "en",
     supportedLngs: [...SUPPORTED_LOCALES],
     load: "currentOnly",
     initAsync: false,

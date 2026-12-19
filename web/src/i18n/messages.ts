@@ -11,6 +11,7 @@ import { settingsMessages } from "./settings-messages";
 import { settingsRuntimeMessages } from "./settings-runtime-messages";
 import { taskMessages } from "./task-messages";
 import { termsMessages } from "./terms";
+import { ptBRMessages } from "./pt-br-messages";
 
 // Keep both languages together so each product message has an explicit translation.
 export const messages = {
@@ -341,6 +342,7 @@ const statuses: Record<string, readonly (readonly [string, string, string])[]> =
 export const resources = {
   "zh-CN": { translation: Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[0]])) },
   en: { translation: Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[1]])) },
+  "pt-BR": { translation: ptBRMessages },
 };
 
 for (const [domain, entries] of Object.entries(statuses)) {
