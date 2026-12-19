@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -21,8 +22,10 @@ const settingSandboxOverrides = "sandbox_settings_json"
 
 // initSandbox wires the global sandbox manager, applies persisted UI overrides,
 // reconciles orphan containers on startup, starts the idle session reaper, and
-// configures the recording proxy SSRF guard.
-func (s *Server) initSandbox() {
+// configures the recording proxy SSRF guard. An initialization failure is
+// returned to the caller instead of silently downgrading to unisolated local
+// execution.
+func (s *Server) initSandbox() error {
 	caCert := ""
 	if s.m.traffic != nil {
 		caCert = s.m.traffic.CACertPath()
@@ -30,9 +33,7 @@ func (s *Server) initSandbox() {
 	cfg := sandbox.ConfigFromEnv(s.dataDir, caCert)
 	mgr, err := sandbox.New(cfg)
 	if err != nil {
-		log.Printf("[sandbox] init failed (falling back to local): %v", err)
-		cfg.Mode = sandbox.ModeLocal
-		mgr, _ = sandbox.New(cfg)
+		return fmt.Errorf("sandbox init failed (mode=%s): %w", cfg.Mode, err)
 	}
 	if s.m.pg != nil {
 		if raw, ok, _ := s.m.pg.GetSetting(settingSandboxOverrides); ok && strings.TrimSpace(raw) != "" {
@@ -59,45 +60,10 @@ func (s *Server) initSandbox() {
 		s.m.traffic.SetTaskBlacklistChecker(s.checkTaskEgressBlacklist)
 	}
 	s.startEmbeddedTransparentGatewayIfConfigured()
-	if !mgr.Enabled() {
-		log.Printf("[sandbox] mode=local (set ARTEX_SANDBOX_MODE=docker to enable container isolation)")
-		return
-	}
-	validTasks := map[string]bool{}
-	for _, t := range s.m.List() {
-		validTasks[t.ID] = true
-	}
-	var validSessions map[string]bool
-	if s.m.pg != nil {
-		if convs, err := s.m.pg.ListConversations(); err == nil {
-			validSessions = make(map[string]bool, len(convs))
-			for _, c := range convs {
-				validSessions[s.convBusyKey(c.ID)] = true
-			}
-		}
-	}
-	var recErr error
-	for attempt := 1; attempt <= 5; attempt++ {
-		rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		recErr = mgr.ReconcileOnStartup(rctx, validTasks, validSessions)
-		cancel()
-		if recErr == nil {
-			break
-		}
-		if attempt < 5 {
-			time.Sleep(time.Second)
-		}
-	}
-	if recErr != nil {
-		log.Printf("[sandbox] startup reconcile warning: %v", recErr)
-	} else {
-		log.Printf("[sandbox] mode=docker image=%s network=%s runtime=%q mem=%dMiB cpus=%.2f",
-			mgr.Config().Image, mgr.Config().Network, mgr.Config().Runtime, mgr.Config().MemoryMB, mgr.Config().CPUs)
-	}
-	mgr.StartBackgroundReaper(s.ctx)
 
-	// Enable SSRF guard on the recording proxy so sandbox containers cannot pivot
-	// through :8788 to reach :8787, postgres, docker-socket-proxy, or cloud metadata.
+	// Enable the SSRF guard / netguard before branching on sandbox mode. Local
+	// mode still runs agent tools and direct WebFetch/custom-tool requests on the
+	// control-plane host, so it needs the same destination policy as Docker mode.
 	if s.m.traffic != nil {
 		blockedHosts := []string{"artex", "postgres", "docker-socket-proxy"}
 		if pgHost := parsePGHostFromEnv(); pgHost != "" {
@@ -136,6 +102,44 @@ func (s *Server) initSandbox() {
 			}, true
 		})
 	}
+
+	if !mgr.Enabled() {
+		log.Printf("[sandbox] AVISO: mode=local sem isolamento de containers; Bash/ferramentas rodam no host. Use ARTEX_SANDBOX_MODE=docker para isolamento.")
+		return nil
+	}
+	validTasks := map[string]bool{}
+	for _, t := range s.m.List() {
+		validTasks[t.ID] = true
+	}
+	var validSessions map[string]bool
+	if s.m.pg != nil {
+		if convs, err := s.m.pg.ListConversations(); err == nil {
+			validSessions = make(map[string]bool, len(convs))
+			for _, c := range convs {
+				validSessions[s.convBusyKey(c.ID)] = true
+			}
+		}
+	}
+	var recErr error
+	for attempt := 1; attempt <= 5; attempt++ {
+		rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		recErr = mgr.ReconcileOnStartup(rctx, validTasks, validSessions)
+		cancel()
+		if recErr == nil {
+			break
+		}
+		if attempt < 5 {
+			time.Sleep(time.Second)
+		}
+	}
+	if recErr != nil {
+		log.Printf("[sandbox] startup reconcile warning: %v", recErr)
+	} else {
+		log.Printf("[sandbox] mode=docker image=%s network=%s runtime=%q mem=%dMiB cpus=%.2f",
+			mgr.Config().Image, mgr.Config().Network, mgr.Config().Runtime, mgr.Config().MemoryMB, mgr.Config().CPUs)
+	}
+	mgr.StartBackgroundReaper(s.ctx)
+	return nil
 }
 
 func parseProtectIPs(raw string) []net.IP {

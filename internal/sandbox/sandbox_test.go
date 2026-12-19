@@ -187,6 +187,19 @@ func TestConfigFromEnvAllowNetRaw(t *testing.T) {
 	}
 }
 
+func TestConfigFromEnvDefaultsToDockerUnlessLocalExplicit(t *testing.T) {
+	for _, raw := range []string{"", "docker", "local-typo", "isolated"} {
+		t.Setenv("ARTEX_SANDBOX_MODE", raw)
+		if got := ConfigFromEnv(t.TempDir(), "").Mode; got != ModeDocker {
+			t.Fatalf("ARTEX_SANDBOX_MODE=%q mode=%q, want docker (fail closed)", raw, got)
+		}
+	}
+	t.Setenv("ARTEX_SANDBOX_MODE", "local")
+	if got := ConfigFromEnv(t.TempDir(), "").Mode; got != ModeLocal {
+		t.Fatalf("explicit local mode = %q, want local", got)
+	}
+}
+
 func TestEnsureWritableDirMigratesNestedFilesWithoutFollowingSymlinks(t *testing.T) {
 	tmp := t.TempDir()
 	outside := filepath.Join(tmp, "outside-secret.txt")
