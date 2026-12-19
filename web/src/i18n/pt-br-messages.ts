@@ -2262,7 +2262,7 @@ export const ptBRMessages: Record<string, string> = {
   "screen.90c70831c051f0": "Chamadas recentes",
   "screen.90cde35737c0bf": "Pesquisar conteúdo/fonte/ID do nó",
   "screen.90e2a5949e1b31": "Remapear topologia de rede",
-  "screen.91610255157661": "en-EUA",
+  "screen.91610255157661": "en-US",
   "screen.916bc5cd48a35b": "Excluir worker #",
   "screen.917d83f91921ee": "Carregar arquivo",
   "screen.918b9515dae7aa": "Nenhuma ferramenta personalizada correspondente",
