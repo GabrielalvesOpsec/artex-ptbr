@@ -178,8 +178,12 @@ func TestManagerContainerIPMap(t *testing.T) {
 
 func TestConfigFromEnvAllowNetRaw(t *testing.T) {
 	t.Setenv("ARTEX_SANDBOX_ALLOW_NET_RAW", "")
+	if cfg := ConfigFromEnv(t.TempDir(), ""); cfg.AllowNetRaw {
+		t.Fatalf("AllowNetRaw should default to false")
+	}
+	t.Setenv("ARTEX_SANDBOX_ALLOW_NET_RAW", "true")
 	if cfg := ConfigFromEnv(t.TempDir(), ""); !cfg.AllowNetRaw {
-		t.Fatalf("AllowNetRaw should default to true")
+		t.Fatalf("AllowNetRaw should respect ARTEX_SANDBOX_ALLOW_NET_RAW=true")
 	}
 	t.Setenv("ARTEX_SANDBOX_ALLOW_NET_RAW", "false")
 	if cfg := ConfigFromEnv(t.TempDir(), ""); cfg.AllowNetRaw {

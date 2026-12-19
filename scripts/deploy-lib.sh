@@ -394,7 +394,7 @@ prepare_env_for_docker(){
   env_ensure ARTEX_SANDBOX_IMAGE "ruoji6/artex-sandbox:latest" "$file"
   env_set ARTEX_SANDBOX_MODE "docker" "$file"
   env_ensure ARTEX_SANDBOX_TRANSPARENT "true" "$file"
-  env_ensure ARTEX_SANDBOX_ALLOW_NET_RAW "true" "$file"
+  env_ensure ARTEX_SANDBOX_ALLOW_NET_RAW "false" "$file"
   ensure_sandbox_subnet "$file"
 
   # Docker 按网络名字母顺序选择默认网络与端口发布目标；沙箱网络名必须排在 artex-internal 之后。

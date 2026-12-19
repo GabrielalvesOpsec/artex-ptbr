@@ -30,7 +30,7 @@ services:
       ARTEX_DOCKER_PROXY_TOKEN: ${ARTEX_DOCKER_PROXY_TOKEN:?新版配置尚未补全，请再运行一次 ./update.sh --upgrade（会自动补全 .env）/ New config not initialized - run ./update.sh --upgrade again (it fills in .env automatically)}
       ARTEX_HOST_DATA_DIR: ${ARTEX_HOST_DATA_DIR:?新版配置尚未补全，请再运行一次 ./update.sh --upgrade（会自动补全 .env）/ New config not initialized - run ./update.sh --upgrade again (it fills in .env automatically)}
       ARTEX_SANDBOX_NETWORK: ${ARTEX_SANDBOX_NETWORK:-artex-sandbox}
-      ARTEX_SANDBOX_ALLOW_NET_RAW: ${ARTEX_SANDBOX_ALLOW_NET_RAW:-true}
+      ARTEX_SANDBOX_ALLOW_NET_RAW: ${ARTEX_SANDBOX_ALLOW_NET_RAW:-false}
       ARTEX_SANDBOX_RUNTIME: ${ARTEX_SANDBOX_RUNTIME:-}
       # 必须与 artex 服务的 ARTEX_SANDBOX_USER 一致；proxy 只放行这一个 uid:gid。
       ARTEX_SANDBOX_USER: ${ARTEX_SANDBOX_USER:-1000:1000}
@@ -177,9 +177,8 @@ services:
       ARTEX_SANDBOX_SHM_MB: ${ARTEX_SANDBOX_SHM_MB:-512}
       ARTEX_SANDBOX_AUTO_STOP: ${ARTEX_SANDBOX_AUTO_STOP:-true}
       ARTEX_SANDBOX_SESSION_IDLE_MIN: ${ARTEX_SANDBOX_SESSION_IDLE_MIN:-20}
-      # 允许沙箱内经 file-cap 授权的 nmap/nping/ping 使用 CAP_NET_RAW（普通进程 CapEff=0）；
-      # 若运行不受信任的自定义镜像可设为 false 以强制开启 no-new-privileges:true
-      ARTEX_SANDBOX_ALLOW_NET_RAW: ${ARTEX_SANDBOX_ALLOW_NET_RAW:-true}
+      # 默认关闭 CAP_NET_RAW（强制 no-new-privileges:true）；需要 nmap SYN/ICMP 时显式设为 true。
+      ARTEX_SANDBOX_ALLOW_NET_RAW: ${ARTEX_SANDBOX_ALLOW_NET_RAW:-false}
       ARTEX_PROXY_BLOCK_PRIVATE: ${ARTEX_PROXY_BLOCK_PRIVATE:-false}
       # 宿主机局域网地址。这些地址上的其他端口仍可扫描；:8787 / :8788 由抓包代理拒绝，避免沙箱借代理回连管理口。
       ARTEX_PROXY_PROTECT_IPS: ${ARTEX_PROXY_PROTECT_IPS:-}
@@ -187,9 +186,12 @@ services:
       ARTEX_SANDBOX_TRANSPARENT: ${ARTEX_SANDBOX_TRANSPARENT:-true}
       ARTEX_SANDBOX_DNS: ${ARTEX_SANDBOX_DNS:-}
       ARTEX_GATEWAY_TOKEN: ${ARTEX_GATEWAY_TOKEN:-}
+    # 默认仅绑定宿主机回环地址：管理口 :8787 与抓包代理 :8788 不暴露给局域网。
+    # 沙箱容器经 artex-sandbox 网络直连控制面容器 IP:8788；host 网络的 gateway 走 127.0.0.1:8788。
+    # 需要从另一台机器访问 UI 时，请通过 SSH 隧道或反向代理，而不是改回 0.0.0.0。
     ports:
-      - "8787:8787"
-      - "8788:8788"
+      - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
+      - "${ARTEX_BIND_ADDR:-127.0.0.1}:8788:8788"
     volumes:
       # 把数据目录（含 jwt.key、SQLite 等）绑定到项目根目录的 data/，
       # 方便在宿主机直接查看/备份，容器重建也不丢。

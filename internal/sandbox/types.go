@@ -152,7 +152,7 @@ func ConfigFromEnv(dataDir, caCertPath string) Config {
 		ShmSizeMB:          envInt("ARTEX_SANDBOX_SHM_MB", 512, 64),
 		TmpSizeMB:          envInt("ARTEX_SANDBOX_TMP_MB", 512, 64),
 		User:               user,
-		AllowNetRaw:        envBool("ARTEX_SANDBOX_ALLOW_NET_RAW", true),
+		AllowNetRaw:        envBool("ARTEX_SANDBOX_ALLOW_NET_RAW", false),
 		AutoStopOnComplete: envBool("ARTEX_SANDBOX_AUTO_STOP", true),
 		SessionIdleMinutes: envInt("ARTEX_SANDBOX_SESSION_IDLE_MIN", 20, 1),
 		InstanceID:         instanceID,
