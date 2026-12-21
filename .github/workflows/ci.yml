@@ -90,7 +90,15 @@ jobs:
             bash -n "$f"
           done
       - name: Run deployment regression tests
-        run: bash scripts/deploy_test.sh
+        env:
+          GIT_AUTHOR_NAME: "ARTEX CI"
+          GIT_AUTHOR_EMAIL: "ci@localhost"
+          GIT_COMMITTER_NAME: "ARTEX CI"
+          GIT_COMMITTER_EMAIL: "ci@localhost"
+        run: |
+          git config --global user.name "ARTEX CI"
+          git config --global user.email "ci@localhost"
+          bash scripts/deploy_test.sh
       - name: Validate YAML frontmatter in skills/*/SKILL.md
         run: |
           python3 - <<'PY'

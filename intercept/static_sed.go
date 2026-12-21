@@ -306,13 +306,7 @@ func staticSedPrefixKnown(tree *syntax.File, target *syntax.Stmt, remaining *int
 					safe = false
 				}
 			case "cat", "mkdir", "chmod", "sed":
-				executable, err := exec.LookPath(name)
-				if err != nil {
-					safe = false
-					break
-				}
-				executable, err = filepath.EvalSymlinks(executable)
-				if err != nil || (executable != "/bin/"+base && executable != "/usr/bin/"+base) || !nativeInterpreterFile(executable) {
+				if !trustedSystemUtility(name, base) {
 					safe = false
 					break
 				}
@@ -348,4 +342,29 @@ func staticSedPrefixKnown(tree *syntax.File, target *syntax.Stmt, remaining *int
 		return safe
 	})
 	return safe
+}
+
+func trustedSystemUtility(name, base string) bool {
+	lookedUp, err := exec.LookPath(name)
+	if err != nil {
+		return false
+	}
+	lookedUp = filepath.Clean(lookedUp)
+	if lookedUp != "/bin/"+base && lookedUp != "/usr/bin/"+base {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(lookedUp)
+	if err != nil || !nativeInterpreterFile(resolved) {
+		return false
+	}
+	resolved = filepath.Clean(resolved)
+	if resolved == "/bin/"+base || resolved == "/usr/bin/"+base {
+		return true
+	}
+	for _, prefix := range []string{"/bin/", "/usr/bin/", "/lib/", "/usr/lib/", "/usr/libexec/"} {
+		if strings.HasPrefix(resolved, prefix) {
+			return true
+		}
+	}
+	return false
 }
