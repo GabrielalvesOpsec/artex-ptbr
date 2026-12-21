@@ -2,8 +2,8 @@
 /*
  * runtime_harvest.js <config.json>
  *
- * 参考模板 — 非通用成品。执行前须按目标站点调整 config.json 及脚本内逻辑：
- *   cookies/localStorage、neutralize 字段、stubs 结构、loginUrlPattern、apiPattern
+ * Template de referência — não é um script universal pronto. Ajuste config.json e a lógica interna ao alvo antes de executar:
+ *   cookies/localStorage, campos de neutralize, estrutura de stubs, loginUrlPattern, apiPattern
  *
  * Drives a headless browser through an authorized SPA to capture the live API
  * surface (method + url + body) by defeating three client-side gates:

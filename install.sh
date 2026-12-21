@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# ARTEX 安装脚本：
-#   1) Docker 部署（推荐：独立沙箱容器 + 全流量透明网关 + 出口代理控制）
-#   2) 本地编译运行（Go 编译）
+# Script de instalação do ARTEX:
+#   1) Implantação via Docker Compose (recomendado: sandbox isolado + gateway transparente)
+#   2) Compilação e execução local (Go + frontend estático embutido)
 #
-# 非交互用法示例：
+# Exemplos em modo não interativo:
 #   ./install.sh --docker --yes
-#   ./install.sh --docker --tag v0.3.33 --yes
+#   ./install.sh --docker --tag v0.3.41 --yes
 #   ./install.sh --local
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
@@ -13,29 +13,31 @@ cd "$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/deploy-lib.sh
 . ./scripts/deploy-lib.sh
 
-# ── docker 环境检测 / 自动安装 ───────────────────
+# ── Detecção / instalação automática do Docker ───────────────────
 ensure_docker(){
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-    ok_l "已检测到 docker 与 docker compose" "Detected docker and docker compose"; return
+    ok_l "已检测到 docker 与 docker compose" "Detected docker and docker compose" "Docker e docker compose detectados"; return
   fi
-  warn_l "未检测到 docker / docker compose" "docker / docker compose not found"
+  warn_l "未检测到 docker / docker compose" "docker / docker compose not found" "docker / docker compose não encontrados"
   case "$(uname -s)" in
     Linux)
-      if is_yes "$(ask_l '自动安装 Docker? (y/n)' 'Install Docker automatically? (y/n)' y)"; then
+      if is_yes "$(ask_l '自动安装 Docker? (y/n)' 'Install Docker automatically? (y/n)' 'Instalar Docker automaticamente? (s/n)' y)"; then
         curl -fsSL https://get.docker.com | sh
         sudo usermod -aG docker "$USER" || true
         ok_l "Docker 安装完成（用户组变更需重新登录后免 sudo）" \
-             "Docker installed (re-login for docker group membership to take effect without sudo)"
+             "Docker installed (re-login for docker group membership to take effect without sudo)" \
+             "Docker instalado (faça login novamente para usar sem sudo no grupo docker)"
       else
-        die_l "请自行安装 docker 后重试" "Please install Docker manually and retry"
+        die_l "请自行安装 docker 后重试" "Please install Docker manually and retry" "Instale o Docker manualmente e tente novamente"
       fi ;;
     Darwin) die_l "macOS 请安装 Docker Desktop：https://www.docker.com/products/docker-desktop/" \
-                  "On macOS, please install Docker Desktop: https://www.docker.com/products/docker-desktop/" ;;
-    *)      die_l "请自行安装 docker 后重试" "Please install Docker manually and retry" ;;
+                  "On macOS, please install Docker Desktop: https://www.docker.com/products/docker-desktop/" \
+                  "No macOS, instale o Docker Desktop: https://www.docker.com/products/docker-desktop/" ;;
+    *)      die_l "请自行安装 docker 后重试" "Please install Docker manually and retry" "Instale o Docker manualmente e tente novamente" ;;
   esac
 }
 
-# ── ① Docker 部署 ───────────────────────────────────────────────
+# ── ① Implantação via Docker ────────────────────────────────────
 install_docker(){
   local tag="${1:-}"
   ensure_docker
@@ -49,44 +51,47 @@ install_docker(){
 
   if [ "$is_fresh" -eq 1 ] && [ "${ARTEX_NONINTERACTIVE:-0}" != "1" ]; then
     local key
-    key="$(ask_l 'ANTHROPIC_API_KEY（可留空，后续在 UI 配）' 'ANTHROPIC_API_KEY (optional, can be set later in UI)' '')"
+    key="$(ask_l 'ANTHROPIC_API_KEY（可留空，后续在 UI 配）' 'ANTHROPIC_API_KEY (optional, can be set later in UI)' 'ANTHROPIC_API_KEY (opcional, pode configurar depois na UI)' '')"
     [ -n "$key" ] && env_set ANTHROPIC_API_KEY "$key" .env
   fi
 
   pull_docker_images
-  info_l "启动服务（${COMPOSE_FILE}）…" "Starting services (${COMPOSE_FILE})..."
+  info_l "启动服务（${COMPOSE_FILE}）…" "Starting services (${COMPOSE_FILE})..." "Iniciando serviços (${COMPOSE_FILE})..."
   docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
   wait_for_health "$COMPOSE_FILE" || warn_l "服务仍在启动中，请执行 docker compose -f ${COMPOSE_FILE} logs -f artex 观察" \
-                                            "Service is still starting; watch logs with: docker compose -f ${COMPOSE_FILE} logs -f artex"
+                                            "Service is still starting; watch logs with: docker compose -f ${COMPOSE_FILE} logs -f artex" \
+                                            "O serviço ainda está iniciando; acompanhe os logs com: docker compose -f ${COMPOSE_FILE} logs -f artex"
   apply_sandbox_firewall .env
-  ok_l "启动完成 → http://localhost:8787" "Started -> http://localhost:8787"
-  info_l "查看日志：docker compose -f ${COMPOSE_FILE} logs -f artex" "View logs: docker compose -f ${COMPOSE_FILE} logs -f artex"
-  info_l "后续升级 / 回滚：./update.sh" "Future upgrades / rollbacks: ./update.sh"
+  ok_l "启动完成 → http://localhost:8787" "Started -> http://localhost:8787" "Iniciado com sucesso -> http://localhost:8787"
+  info_l "查看日志：docker compose -f ${COMPOSE_FILE} logs -f artex" "View logs: docker compose -f ${COMPOSE_FILE} logs -f artex" "Ver logs: docker compose -f ${COMPOSE_FILE} logs -f artex"
+  info_l "后续升级 / 回滚：./update.sh" "Future upgrades / rollbacks: ./update.sh" "Atualizações / rollbacks futuros: ./update.sh"
 }
 
-# ── ② 本地编译运行 ──────────────────────────────
+# ── ② Compilação e execução local ───────────────────────────────
 install_local(){
-  echo "$(msg '数据库安装方式：' 'PostgreSQL setup:')"
-  echo "$(msg '  1) 连接已有 PostgreSQL' '  1) Connect to an existing PostgreSQL')"
-  echo "$(msg '  2) 用 Docker 起一个 PostgreSQL（需要 docker）' '  2) Start a PostgreSQL container via Docker (requires docker)')"
-  case "$(ask_l '选择' 'Select' 1)" in
+  echo "$(msg '数据库安装方式：' 'PostgreSQL setup:' 'Configuração do PostgreSQL:')"
+  echo "$(msg '  1) 连接已有 PostgreSQL' '  1) Connect to an existing PostgreSQL' '  1) Conectar a um PostgreSQL existente')"
+  echo "$(msg '  2) 用 Docker 起一个 PostgreSQL（需要 docker）' '  2) Start a PostgreSQL container via Docker (requires docker)' '  2) Subir um contêiner PostgreSQL via Docker (requer docker)')"
+  case "$(ask_l '选择' 'Select' 'Escolha' 1)" in
     2)
       ensure_docker
-      local pw; pw="$(ask_l 'Postgres 密码（回车随机）' 'Postgres password (Enter to auto-generate)' "$(rand)")"
-      docker run -d --name artex-pg -p 5432:5432 \
+      local pw; pw="$(ask_l 'Postgres 密码（回车随机）' 'Postgres password (Enter to auto-generate)' 'Senha do Postgres (Enter para gerar automaticamente)' "$(rand)")"
+      docker run -d --name artex-pg -p 127.0.0.1:5432:5432 \
         -e POSTGRES_USER=artex -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=artex \
         -v artex-pg:/var/lib/postgresql/data postgres:16-alpine
       DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=artex DB_PASS="$pw" DB_NAME=artex DB_SSL=disable ;;
     *)
-      DB_HOST="$(ask_l '数据库地址' 'Database host' 127.0.0.1)"
-      DB_PORT="$(ask_l '端口' 'Port' 5432)"
-      DB_USER="$(ask_l '账号' 'Username' artex)"
-      DB_PASS="$(ask_l '密码' 'Password' '')"
-      DB_NAME="$(ask_l '数据库名' 'Database name' artex)"
-      DB_SSL="$(ask_l 'sslmode (disable/require)' 'sslmode (disable/require)' disable)" ;;
+      DB_HOST="$(ask_l '数据库地址' 'Database host' 'Host do banco' 127.0.0.1)"
+      DB_PORT="$(ask_l '端口' 'Port' 'Porta' 5432)"
+      DB_USER="$(ask_l '账号' 'Username' 'Usuário' artex)"
+      DB_PASS="$(ask_l '密码' 'Password' 'Senha' '')"
+      DB_NAME="$(ask_l '数据库名' 'Database name' 'Nome do banco' artex)"
+      DB_SSL="$(ask_l 'sslmode (disable/require)' 'sslmode (disable/require)' 'sslmode (disable/require)' disable)" ;;
   esac
 
-  cat > config.json <<JSON
+  (
+    umask 077
+    cat > config.json <<JSON
 {
   "database": {
     "host": "${DB_HOST}",
@@ -98,27 +103,31 @@ install_local(){
   }
 }
 JSON
-  ok_l "已生成 config.json" "Generated config.json"
+  )
+  chmod 600 config.json
+  ok_l "已生成 config.json" "Generated config.json" "Arquivo config.json gerado (permissão 600)"
 
   command -v go >/dev/null 2>&1 || die_l "未检测到 Go，请先安装 Go（>=1.26）：https://go.dev/dl/" \
-                                         "Go not found; please install Go (>=1.26): https://go.dev/dl/"
+                                         "Go not found; please install Go (>=1.26): https://go.dev/dl/" \
+                                         "Go não encontrado; instale Go (>=1.26): https://go.dev/dl/"
   ok "Go: $(go version)"
 
   if command -v npm >/dev/null 2>&1; then
-    info_l "构建前端静态产物…" "Building static frontend assets..."
+    info_l "构建前端静态产物…" "Building static frontend assets..." "Compilando assets estáticos do frontend..."
     ( cd web && npm ci && npm run build:static )
     mkdir -p server/webui
     rm -rf server/webui/dist && cp -r web/out server/webui/dist
-    info_l "编译内嵌单二进制…" "Building embedded single binary..."
+    info_l "编译内嵌单二进制…" "Building embedded single binary..." "Compilando binário único com frontend embutido..."
     CGO_ENABLED=0 go build -tags embedui -trimpath -o artex ./cmd/artex
   else
     warn_l "未检测到 npm：将编译**不内嵌前端**的后端（前端需另跑 npm run dev）" \
-           "npm not found: building backend WITHOUT embedded frontend (run npm run dev separately)"
+           "npm not found: building backend WITHOUT embedded frontend (run npm run dev separately)" \
+           "npm não encontrado: compilando backend SEM frontend embutido (execute npm run dev separadamente)"
     CGO_ENABLED=0 go build -o artex ./cmd/artex
   fi
-  ok_l "编译完成 → ./artex" "Build complete -> ./artex"
+  ok_l "编译完成 → ./artex" "Build complete -> ./artex" "Compilação concluída -> ./artex"
 
-  info_l "启动…（Ctrl-C 退出）" "Starting... (Ctrl-C to exit)"
+  info_l "启动…（Ctrl-C 退出）" "Starting... (Ctrl-C to exit)" "Iniciando... (Ctrl-C para sair)"
   ./start.sh
 }
 
@@ -134,6 +143,18 @@ usage(){
   --skip-pull     跳过镜像拉取（适用于本地已构建镜像）
   -y, --yes       非交互模式（自动填充默认值）
   -h, --help      显示本帮助
+USAGE
+  elif [ "$ARTEX_SCRIPT_LANG" = "pt-BR" ]; then
+    cat <<'USAGE'
+Uso: ./install.sh [opções]
+
+Opções:
+  --docker        Executar implantação via Docker (docker-compose.yml)
+  --tag <TAG>     Tag da imagem alvo (ex.: v0.3.41 / latest)
+  --local         Compilar e executar localmente com Go
+  --skip-pull     Pular download de imagens (útil para imagens construídas localmente)
+  -y, --yes       Modo não interativo (preenche valores padrão)
+  -h, --help      Exibir esta ajuda
 USAGE
   else
     cat <<'USAGE'
@@ -157,12 +178,12 @@ OPT_LOCAL=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --docker)    OPT_DOCKER=1 ;;
-    --tag)       shift; [ "$#" -gt 0 ] || die_l "--tag 需要参数" "--tag requires a value"; OPT_TAG="$1" ;;
+    --tag)       shift; [ "$#" -gt 0 ] || die_l "--tag 需要参数" "--tag requires a value" "--tag exige um valor"; OPT_TAG="$1" ;;
     --local)     OPT_LOCAL=1 ;;
     --skip-pull) export ARTEX_SKIP_PULL=1 ;;
     -y|--yes)    export ARTEX_NONINTERACTIVE=1 ;;
     -h|--help)   usage; exit 0 ;;
-    *)           die_l "未知参数：$1（使用 --help 查看帮助）" "Unknown option: $1 (use --help for usage)" ;;
+    *)           die_l "未知参数：$1（使用 --help 查看帮助）" "Unknown option: $1 (use --help for usage)" "Opção desconhecida: $1 (use --help para ajuda)" ;;
   esac
   shift
 done
@@ -178,12 +199,12 @@ if [ "$OPT_DOCKER" -eq 1 ]; then
 fi
 
 echo "=========================================="
-echo "$(msg '  ARTEX 安装部署' '  ARTEX Installer')"
-echo "$(msg '  1) Docker 部署（推荐：独立沙箱 + 全流量网关）' '  1) Docker deployment (recommended: isolated sandbox + transparent gateway)')"
-echo "$(msg '  2) 本地运行（Go 编译）' '  2) Local run (build with Go)')"
+echo "$(msg '  ARTEX 安装部署' '  ARTEX Installer' '  Instalador ARTEX')"
+echo "$(msg '  1) Docker 部署（推荐：独立沙箱 + 全流量网关）' '  1) Docker deployment (recommended: isolated sandbox + transparent gateway)' '  1) Implantação Docker (recomendado: sandbox isolado + gateway transparente)')"
+echo "$(msg '  2) 本地运行（Go 编译）' '  2) Local run (build with Go)' '  2) Execução local (compilar com Go)')"
 echo "=========================================="
-case "$(ask_l '选择' 'Select' 1)" in
+case "$(ask_l '选择' 'Select' 'Escolha' 1)" in
   1) install_docker "$OPT_TAG" ;;
   2) install_local ;;
-  *) die_l "无效选择" "Invalid selection" ;;
+  *) die_l "无效选择" "Invalid selection" "Opção inválida" ;;
 esac

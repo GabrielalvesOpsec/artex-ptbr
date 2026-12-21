@@ -1,21 +1,18 @@
 #!/bin/sh
-# ARTEX 守护启动脚本（Linux / macOS / Docker ENTRYPOINT）
+# Script supervisor de inicialização do ARTEX (Linux / macOS / Docker ENTRYPOINT)
 #
-# 用法：
-#   ./start.sh                       前台运行（Ctrl-C 停止）
-#   nohup ./start.sh >artex.log 2>&1 &   后台常驻
-#   ./start.sh -addr :9000           额外参数原样透传给 artex
+# Uso:
+#   ./start.sh                            Execução em primeiro plano (Ctrl-C para parar)
+#   nohup ./start.sh >artex.log 2>&1 &    Execução em segundo plano
+#   ./start.sh -addr :9000                Repassa argumentos extras ao binário ./artex
 #
-# 它只做一件事：把 artex 跑起来，进程退出后按退出码决定要不要再拉起。
+# Códigos de saída tratados pelo loop supervisor:
+#   0       Encerramento normal pelo usuário  -> sai do loop
+#   75      Reinicialização solicitada        -> reinicia imediatamente (atualização/rollback)
+#   Outros  Falha inesperada                  -> reinicia com backoff exponencial (1s -> 60s)
 #
-#   0      用户正常停止        → 退出循环
-#   75     程序请求重启        → 立刻重跑（页面点了"一键更新"或"回滚"）
-#   其他   崩溃                → 退避后重跑（1→2→4…最多 60 秒）
-#
-# 刻意不在这里做下载、SHA256 校验或换装：那些逻辑在 sh 和 bat 上要写两套，
-# 而它们恰恰是最不能出错的一环——一旦换上跑不起来的二进制，本脚本会忠实地
-# 反复拉起它，用户只能上机器手工救。所以校验/换装全部留在 Go 里（selfupdate 包），
-# 由 artex 自己在启动时完成，脚本保持傻瓜化。
+# A validação SHA256 e a troca de binário ficam no próprio Go (pacote selfupdate)
+# na inicialização, mantendo este wrapper simples e confiável.
 set -u
 
 cd "$(dirname "$0")" || exit 1
@@ -23,6 +20,7 @@ cd "$(dirname "$0")" || exit 1
 detect_script_lang() {
 	override=$(printf '%s' "${ARTEX_LANG:-}" | tr '[:upper:]' '[:lower:]')
 	case "$override" in
+		pt|pt_*|pt-*) printf 'pt-BR\n'; return 0 ;;
 		zh|zh_*|zh-*) printf 'zh\n'; return 0 ;;
 		en|en_*|en-*) printf 'en\n'; return 0 ;;
 	esac
@@ -49,6 +47,14 @@ detect_script_lang() {
 			printf 'zh\n'
 			return 0
 			;;
+		america/sao_paulo|america/fortaleza|america/recife|america/belem|america/manaus|\
+		america/bahia|america/cuiaba|america/campo_grande|america/porto_velho|\
+		america/rio_branco|america/boa_vista|america/araguaina|america/maceio|\
+		america/noronha|america/santarem|america/eirunepe|brazil/*|\
+		europe/lisbon|atlantic/azores|atlantic/madeira|brt|brt-*|brst|brst-*)
+			printf 'pt-BR\n'
+			return 0
+			;;
 		"")
 			abbr=$(date +%Z 2>/dev/null || true)
 			offset=$(date +%z 2>/dev/null || true)
@@ -56,8 +62,19 @@ detect_script_lang() {
 				printf 'zh\n'
 				return 0
 			fi
+			if [ "$abbr" = "BRT" ] || [ "$abbr" = "BRST" ] || [ "$abbr" = "-03" ]; then
+				printf 'pt-BR\n'
+				return 0
+			fi
 			;;
 	esac
+	if [ -z "${TZ:-}" ]; then
+		loc=$(printf '%s' "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" | tr '[:upper:]' '[:lower:]')
+		case "$loc" in
+			pt|pt_*|pt-*) printf 'pt-BR\n'; return 0 ;;
+			zh|zh_*|zh-*) printf 'zh\n'; return 0 ;;
+		esac
+	fi
 	printf 'en\n'
 }
 
@@ -65,24 +82,22 @@ ARTEX_SCRIPT_LANG=$(detect_script_lang)
 msg() {
 	if [ "$ARTEX_SCRIPT_LANG" = "zh" ]; then
 		printf '%s' "$1"
+	elif [ "$ARTEX_SCRIPT_LANG" = "pt-BR" ] && [ "${3:-}" != "" ]; then
+		printf '%s' "$3"
 	else
 		printf '%s' "$2"
 	fi
 }
 
 BIN=./artex
-[ -x "$BIN" ] || { printf '%s\n' "$(msg "[artex] 找不到可执行文件 $BIN" "[artex] Executable not found: $BIN")" >&2; exit 1; }
+[ -x "$BIN" ] || { printf '%s\n' "$(msg "[artex] 找不到可执行文件 $BIN" "[artex] Executable not found: $BIN" "[artex] Executável não encontrado: $BIN")" >&2; exit 1; }
 RESTART_CODE=75
 MAX_DELAY=60
 
 child=0
 stopping=0
 
-# 转发停止信号给 artex 本体。
-#
-# Docker 下这是必需的：docker stop 只把 SIGTERM 发给 PID 1（也就是本脚本），
-# 不会发给子进程。不转发的话 artex 收不到信号、做不了优雅关闭，10 秒后被 SIGKILL
-# 硬杀，正在跑的任务直接断在半路。
+# Repassa sinais de parada ao processo filho artex (essencial como PID 1 no Docker).
 forward() {
 	stopping=1
 	if [ "$child" -ne 0 ]; then
@@ -96,8 +111,7 @@ while :; do
 	"$BIN" "$@" &
 	child=$!
 
-	# 信号会打断 wait 并让它返回 >128。此时子进程其实还在做优雅关闭，
-	# 必须再 wait 一次才能拿到它真正的退出码。
+	# Sinais interrompem wait (>128); aguarda novamente o encerramento gracioso real.
 	wait "$child"
 	code=$?
 	if [ "$code" -gt 128 ]; then
@@ -107,22 +121,21 @@ while :; do
 	child=0
 
 	if [ "$stopping" -eq 1 ]; then
-		printf '%s\n' "$(msg "[artex] 已停止" "[artex] Stopped")"
+		printf '%s\n' "$(msg "[artex] 已停止" "[artex] Stopped" "[artex] Parado")"
 		exit 0
 	fi
 
 	case "$code" in
 		0)
-			printf '%s\n' "$(msg "[artex] 正常退出" "[artex] Exited cleanly")"
+			printf '%s\n' "$(msg "[artex] 正常退出" "[artex] Exited cleanly" "[artex] Encerrado normalmente")"
 			exit 0
 			;;
 		"$RESTART_CODE")
-			# 更新/回滚已就绪：重跑后 artex 会在启动时完成换装（见 selfupdate.Bootstrap）。
-			printf '%s\n' "$(msg "[artex] 请求重启（应用新版本）…" "[artex] Restart requested (applying update)...")"
+			printf '%s\n' "$(msg "[artex] 请求重启（应用新版本）…" "[artex] Restart requested (applying update)..." "[artex] Reinicialização solicitada (aplicando atualização)...")"
 			delay=1
 			;;
 		*)
-			printf '%s\n' "$(msg "[artex] 异常退出 (code=$code)，${delay}s 后重启" "[artex] Exited unexpectedly (code=$code), restarting in ${delay}s")" >&2
+			printf '%s\n' "$(msg "[artex] 异常退出 (code=$code)，${delay}s 后重启" "[artex] Exited unexpectedly (code=$code), restarting in ${delay}s" "[artex] Encerrado inesperadamente (code=$code), reiniciando em ${delay}s")" >&2
 			sleep "$delay"
 			delay=$((delay * 2))
 			[ "$delay" -gt "$MAX_DELAY" ] && delay=$MAX_DELAY

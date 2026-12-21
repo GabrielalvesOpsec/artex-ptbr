@@ -21,6 +21,8 @@ assert_contains() {
 
 # 1. Syntax check all shell scripts
 bash -n "$REPO_ROOT/scripts/deploy-lib.sh"
+bash -n "$REPO_ROOT/scripts/install-all.sh"
+bash -n "$REPO_ROOT/scripts/install-nginx.sh"
 bash -n "$REPO_ROOT/install.sh"
 bash -n "$REPO_ROOT/update.sh"
 bash -n "$REPO_ROOT/build.sh"
@@ -66,37 +68,50 @@ pass "tag normalization and env helpers"
   assert_eq "$(ARTEX_LANG= TZ=CST6CDT detect_script_lang)" "en" "US CST6CDT -> en"
   assert_eq "$(ARTEX_LANG=en TZ=Asia/Shanghai detect_script_lang)" "en" "ARTEX_LANG=en overrides zh timezone"
   assert_eq "$(ARTEX_LANG=zh TZ=UTC detect_script_lang)" "zh" "ARTEX_LANG=zh overrides en timezone"
+  assert_eq "$(ARTEX_LANG= TZ=America/Sao_Paulo detect_script_lang)" "pt-BR" "America/Sao_Paulo -> pt-BR"
+  assert_eq "$(ARTEX_LANG=pt-BR TZ=UTC detect_script_lang)" "pt-BR" "ARTEX_LANG=pt-BR overrides UTC timezone"
+  assert_eq "$(ARTEX_LANG=pt TZ=Asia/Shanghai detect_script_lang)" "pt-BR" "ARTEX_LANG=pt overrides zh timezone"
 
   # Verify script CLI help switches language by TZ
   ARTEX_LANG= TZ=Asia/Shanghai "$REPO_ROOT/update.sh" --help > "$TMP_DIR/update-zh.out"
   ARTEX_LANG= TZ=America/New_York "$REPO_ROOT/update.sh" --help > "$TMP_DIR/update-en.out"
+  ARTEX_LANG= TZ=America/Sao_Paulo "$REPO_ROOT/update.sh" --help > "$TMP_DIR/update-pt.out"
   assert_contains "$TMP_DIR/update-zh.out" "用法: ./update.sh" "update.sh --help outputs zh for Asia/Shanghai"
   assert_contains "$TMP_DIR/update-en.out" "Usage: ./update.sh" "update.sh --help outputs en for America/New_York"
+  assert_contains "$TMP_DIR/update-pt.out" "Uso: ./update.sh" "update.sh --help outputs pt-BR for America/Sao_Paulo"
 
   ARTEX_LANG= TZ=Asia/Shanghai "$REPO_ROOT/install.sh" --help > "$TMP_DIR/install-zh.out"
   ARTEX_LANG= TZ=UTC "$REPO_ROOT/install.sh" --help > "$TMP_DIR/install-en.out"
+  ARTEX_LANG= TZ=America/Sao_Paulo "$REPO_ROOT/install.sh" --help > "$TMP_DIR/install-pt.out"
   assert_contains "$TMP_DIR/install-zh.out" "用法: ./install.sh" "install.sh --help outputs zh for Asia/Shanghai"
   assert_contains "$TMP_DIR/install-en.out" "Usage: ./install.sh" "install.sh --help outputs en for UTC"
+  assert_contains "$TMP_DIR/install-pt.out" "Uso: ./install.sh" "install.sh --help outputs pt-BR for America/Sao_Paulo"
 
   ARTEX_LANG= TZ=Asia/Shanghai "$REPO_ROOT/build.sh" --help > "$TMP_DIR/build-zh.out"
   ARTEX_LANG= TZ=UTC "$REPO_ROOT/build.sh" --help > "$TMP_DIR/build-en.out"
+  ARTEX_LANG= TZ=America/Sao_Paulo "$REPO_ROOT/build.sh" --help > "$TMP_DIR/build-pt.out"
   assert_contains "$TMP_DIR/build-zh.out" "用法：" "build.sh --help outputs zh for Asia/Shanghai"
   assert_contains "$TMP_DIR/build-en.out" "Usage:" "build.sh --help outputs en for UTC"
+  assert_contains "$TMP_DIR/build-pt.out" "Uso:" "build.sh --help outputs pt-BR for America/Sao_Paulo"
 
   ARTEX_LANG= TZ=Asia/Shanghai "$REPO_ROOT/reset-password.sh" --help > "$TMP_DIR/reset-zh.out"
   ARTEX_LANG= TZ=UTC "$REPO_ROOT/reset-password.sh" --help > "$TMP_DIR/reset-en.out"
+  ARTEX_LANG= TZ=America/Sao_Paulo "$REPO_ROOT/reset-password.sh" --help > "$TMP_DIR/reset-pt.out"
   assert_contains "$TMP_DIR/reset-zh.out" "ARTEX 管理员密码重置脚本" "reset-password.sh --help outputs zh for Asia/Shanghai"
   assert_contains "$TMP_DIR/reset-en.out" "ARTEX Admin Password Reset Script" "reset-password.sh --help outputs en for UTC"
+  assert_contains "$TMP_DIR/reset-pt.out" "Script de Redefinição de Senha" "reset-password.sh --help outputs pt-BR for America/Sao_Paulo"
 
   mkdir -p "$TMP_DIR/start-check"
   cp "$REPO_ROOT/start.sh" "$TMP_DIR/start-check/start.sh"
   chmod +x "$TMP_DIR/start-check/start.sh"
   ( ARTEX_LANG= TZ=Asia/Shanghai "$TMP_DIR/start-check/start.sh" 2>"$TMP_DIR/start-zh.err" || true )
   ( ARTEX_LANG= TZ=UTC "$TMP_DIR/start-check/start.sh" 2>"$TMP_DIR/start-en.err" || true )
+  ( ARTEX_LANG= TZ=America/Sao_Paulo "$TMP_DIR/start-check/start.sh" 2>"$TMP_DIR/start-pt.err" || true )
   assert_contains "$TMP_DIR/start-zh.err" "找不到可执行文件" "start.sh outputs zh error for Asia/Shanghai"
   assert_contains "$TMP_DIR/start-en.err" "Executable not found" "start.sh outputs en error for UTC"
+  assert_contains "$TMP_DIR/start-pt.err" "Executável não encontrado" "start.sh outputs pt-BR error for America/Sao_Paulo"
 )
-pass "timezone-based zh/en language switching"
+pass "timezone-based zh/en/pt-BR language switching"
 
 # 3. End-to-end workflow test with stubbed docker & curl in isolated workspace
 WORK="$TMP_DIR/work"
@@ -279,14 +294,15 @@ case "${1:-}" in
     exit 0 ;;
   exec)
     shift
-    [ "${1:-}" = "-i" ] && shift
+    exec_interactive=0
+    if [ "${1:-}" = "-i" ]; then exec_interactive=1; shift; fi
     shift # cid
     cmd="${1:-}"
     if [ "$cmd" = "pg_dump" ]; then
       echo "-- mock pg_dump snapshot"
       echo "CREATE TABLE test_ok(id int);"
     elif [ "$cmd" = "psql" ]; then
-      cat >/dev/null || true
+      if [ "$exec_interactive" -eq 1 ]; then cat >/dev/null || true; fi
     elif [ "$cmd" = "curl" ]; then
       mode="ok"
       [ -f "$STATE/dsp_ping_mode" ] && mode="$(cat "$STATE/dsp_ping_mode")"

@@ -5,6 +5,7 @@
 *.db-shm
 config.json
 scheduler_state.json
+artex.log
 __pycache__/
 *.pyc
 *.pyo
@@ -26,8 +27,15 @@ web/public/demo-version.json
 *.swp
 *.swo
 
-# docs
-/docs/
+# docs (ignora notas internas antigas, mantendo o guia PT-BR de MCPs rastreado)
+/docs/*
+!/docs/MCPS-PTBR.md
+
+# certificados e chaves TLS locais (nunca commitar)
+ssl/*.key
+ssl/*.pem
+ssl/*.crt
+ssl/*.csr
 
 # os
 .DS_Store

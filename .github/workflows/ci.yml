@@ -1,0 +1,139 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go vet, unit tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go vet
+        run: go vet ./...
+      - name: Go unit tests (no PostgreSQL required)
+        run: |
+          go test -count=1 \
+            ./agent/... \
+            ./cmd/... \
+            ./config/... \
+            ./enrich/... \
+            ./evidence/... \
+            ./guard/... \
+            ./intercept/... \
+            ./internal/... \
+            ./llmhttp/... \
+            ./llmpool/... \
+            ./llmrec/... \
+            ./mcphttp/... \
+            ./notify/... \
+            ./report/... \
+            ./selfupdate/... \
+            ./sidequestion/... \
+            ./traffic/...
+      - name: Go build binaries
+        run: go build ./cmd/...
+
+  web:
+    name: Web typecheck & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Run frontend unit tests
+        run: |
+          mapfile -t test_files < <(find src -type f \( -name '*.test.cjs' -o -name '*.test.mjs' \) | sort)
+          if [ "${#test_files[@]}" -eq 0 ]; then
+            echo "No frontend test files found under web/src" >&2
+            exit 1
+          fi
+          node --experimental-strip-types --test "${test_files[@]}"
+
+  scripts-and-skills:
+    name: Shell scripts, deploy tests & skills YAML
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax checks
+        run: |
+          sh -n start.sh
+          sh -n scripts/artex-sandbox-firewall.sh
+          for f in build.sh dev.sh install.sh update.sh reset-password.sh scripts/deploy-lib.sh scripts/deploy_test.sh scripts/install-all.sh scripts/install-nginx.sh; do
+            bash -n "$f"
+          done
+      - name: Run deployment regression tests
+        run: bash scripts/deploy_test.sh
+      - name: Validate YAML frontmatter in skills/*/SKILL.md
+        run: |
+          python3 - <<'PY'
+          import glob
+          import sys
+          import yaml
+
+          files = sorted(glob.glob("skills/*/SKILL.md"))
+          if not files:
+              print("ERROR: no skills/*/SKILL.md files found", file=sys.stderr)
+              sys.exit(1)
+
+          errors = []
+          for path in files:
+              with open(path, "r", encoding="utf-8") as fh:
+                  text = fh.read()
+              if not text.startswith("---\n"):
+                  errors.append(f"{path}: missing opening YAML frontmatter '---'")
+                  continue
+              end = text.find("\n---", 4)
+              if end == -1:
+                  errors.append(f"{path}: missing closing YAML frontmatter '---'")
+                  continue
+              raw_yaml = text[4:end]
+              try:
+                  data = yaml.safe_load(raw_yaml)
+              except Exception as exc:
+                  errors.append(f"{path}: invalid YAML frontmatter: {exc}")
+                  continue
+              if not isinstance(data, dict):
+                  errors.append(f"{path}: frontmatter must be a YAML mapping")
+                  continue
+              for key in ("name", "description"):
+                  val = data.get(key)
+                  if not isinstance(val, str) or not val.strip():
+                      errors.append(f"{path}: missing or empty '{key}' field")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: validated YAML frontmatter in {len(files)} skill files")
+          PY
+      - name: Validate docker-compose.yml YAML syntax
+        run: |
+          python3 -c "import yaml; yaml.safe_load(open('docker-compose.yml')); print('OK: docker-compose.yml')"

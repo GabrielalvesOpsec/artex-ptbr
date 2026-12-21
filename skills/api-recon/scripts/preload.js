@@ -1,11 +1,11 @@
 /**
- * api-recon coverage 模式预加载脚本 — 参考模板
+ * Script de pré-carregamento (preload) do modo coverage do api-recon — template de referência
  *
- * ⚠ 非通用成品：须按目标站点调整后再注入。
- * 常见改动：loginPathRe、stubs、neutralize.fields/success、apiPattern、mockTier、forward
+ * ⚠ Não é um script universal pronto: adapte ao site alvo antes de injetar.
+ * Ajustes comuns: loginPathRe, stubs, neutralize.fields/success, apiPattern, mockTier, forward
  *
- * document-start 注入（CDP addScriptToEvaluateOnNewDocument 或 userscript）
- * CONFIG 字段应与 recon/config.json 保持一致
+ * Injeção em document-start (CDP addScriptToEvaluateOnNewDocument ou userscript)
+ * Os campos de CONFIG devem permanecer consistentes com recon/config.json
  */
 (function () {
   'use strict';
@@ -22,15 +22,15 @@
     stubs: [],
     apiPattern: /\/(api|apis|v\d+|dev|internal|graphql)\//i,
     apiFallbackRe: /^\/(api|apis|v\d+|dev|internal)\//i,
-    // API 发现增强：fetch/XHR Hook、请求头与响应录制
-    recordDetail: true,           // 详细录制 method/url/headers/body/响应
+    // Aprimoramento de descoberta de APIs: hook de fetch/XHR, cabeçalhos e gravação de respostas
+    recordDetail: true,           // gravação detalhada de method/url/headers/body/resposta
     respMax: 600,
-    extractUrlsFromResponse: true, // 从 JSON 响应里抠嵌套 URL
-    neutralizeVueRouter: true,    // Vue beforeEach/push 登录跳转中和
+    extractUrlsFromResponse: true, // extrai URLs aninhadas das respostas JSON
+    neutralizeVueRouter: true,    // neutraliza redirecionamentos de login em Vue beforeEach/push
     observe: {
-      storageReads: false,        // 观察 localStorage.getItem（辅助确认会话键名）
-      cookieReads: false,         // 观察 document.cookie 读取
-      xhrHeaders: true,           // 录制 XHR setRequestHeader
+      storageReads: false,        // observa localStorage.getItem (auxilia a confirmar chave de sessão)
+      cookieReads: false,         // observa leituras de document.cookie
+      xhrHeaders: true,           // grava chamadas a XHR setRequestHeader
     },
   };
 
@@ -79,7 +79,7 @@
     return url && CONFIG.loginPathRe.test(String(url));
   }
 
-  // --- 跳转中和 ---
+  // --- Neutralização de redirecionamentos nativos ---
   (function neutralizeNativeNavigation() {
     const rawAssign = Location.prototype.assign;
     const rawReplace = Location.prototype.replace;
@@ -119,7 +119,7 @@
     window.close = function () {};
   })();
 
-  // --- Vue Router 登录跳转中和 ---
+  // --- Neutralização de redirecionamentos de login no Vue Router ---
   function neutralizeVueRouter() {
     if (!CONFIG.neutralizeVueRouter) return;
     try {
@@ -149,7 +149,7 @@
 
   function runPostLoadHooks() {
     neutralizeVueRouter();
-    // 业务层跳转函数（goPage / navigateTo 等）
+    // Funções de redirecionamento da camada de negócio (goPage / navigateTo etc.)
     ['goPage', 'navigateTo', 'jumpTo', 'redirectTo'].forEach(function (name) {
       if (typeof window[name] !== 'function' || window[name].__apiReconWrapped) return;
       const raw = window[name];
@@ -165,7 +165,7 @@
   document.addEventListener('DOMContentLoaded', runPostLoadHooks);
   window.addEventListener('load', runPostLoadHooks);
 
-  // --- 观察 Hook：辅助发现会话键名与请求头（可选，默认关 storage/cookie）---
+  // --- Hooks de observação: auxilia a descobrir chaves de sessão e cabeçalhos (opcional, storage/cookie desabilitados por padrão) ---
   if (CONFIG.observe && CONFIG.observe.storageReads) {
     const rawGet = Storage.prototype.getItem;
     Storage.prototype.getItem = function (key) {
@@ -188,8 +188,8 @@
     }
   }
 
-  // --- Mock 辅助 ---
-  const NEGATIVE_RE = /未登录|未授权|授权|not\s*login|unauthorized|forbidden/i;
+  // --- Auxiliares de Mock ---
+  const NEGATIVE_RE = /\u672a\u767b\u5f55|\u672a\u6388\u6743|\u6388\u6743|not\s*login|unauthorized|forbidden|n[a\u00e3]o\s*(autenticado|autorizado|logado)|acesso\s*negado|sess[a\u00e3]o\s*expirada/i;
   const tier = CONFIG.mockTier || 'L1+L2';
 
   function patchJsonBody(text) {

@@ -16,7 +16,7 @@
 #   ./reset-password.sh                          # 本地，自动读 config.json/环境，交互输入新密码
 #   ./reset-password.sh -p 'NewPass!'            # 本地，直接给定新密码
 #   ./reset-password.sh --dsn postgres://u:p@h:5432/artex
-#   ./reset-password.sh -H 127.0.0.1 -P 5433 -U autopentest -W pass -d artex
+#   ./reset-password.sh -H 127.0.0.1 -P 5433 -U artex -W pass -d artex
 #   ./reset-password.sh -m docker                # docker 部署（读 .env 的 POSTGRES_*）
 #   ./reset-password.sh -m docker -c pg容器名 --exec docker
 #
@@ -28,12 +28,12 @@ set -euo pipefail
 PASS_KEY="auth.password_hash"
 BCRYPT_COST=10
 
-MODE=""            # local | docker（空=自动判定）
+MODE=""            # local | docker (vazio = detecção automática)
 DSN=""
 HOST="" PORT="" USER="" DBPASS="" DBNAME="" SSLMODE=""
 CONFIG=""
-CONTAINER=""       # docker 模式的 postgres 服务/容器名（默认 postgres）
-EXEC_KIND=""       # compose | docker（docker 模式下用哪种 exec；空=自动）
+CONTAINER=""       # serviço/contêiner postgres no modo docker (padrão: postgres)
+EXEC_KIND=""       # compose | docker (vazio = automático)
 NEWPASS=""
 ASSUME_YES=0
 
@@ -44,19 +44,50 @@ if [ -f "${SCRIPT_DIR}/scripts/deploy-lib.sh" ]; then
 else
   ARTEX_SCRIPT_LANG="en"
   case "$(printf '%s' "${ARTEX_LANG:-${TZ:-}}" | tr '[:upper:]' '[:lower:]')" in
+    pt*|*sao_paulo*|*fortaleza*|*recife*|*belem*|*manaus*|*bahia*|*cuiaba*|*brazil*|*lisbon*|brt*|brst*) ARTEX_SCRIPT_LANG="pt-BR" ;;
     zh*|*shanghai*|*chongqing*|*urumqi*|*hong_kong*|*macau*|*taipei*|prc|roc|cst-8*) ARTEX_SCRIPT_LANG="zh" ;;
   esac
-  msg() { if [ "$ARTEX_SCRIPT_LANG" = "zh" ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+  msg() {
+    if [ "$ARTEX_SCRIPT_LANG" = "zh" ]; then
+      printf '%s' "$1"
+    elif [ "$ARTEX_SCRIPT_LANG" = "pt-BR" ] && [ "${3:-}" != "" ]; then
+      printf '%s' "$3"
+    else
+      printf '%s' "$2"
+    fi
+  }
 fi
 
-die() { echo "$(msg "错误：$*" "Error: $*")" >&2; exit 1; }
+die() { echo "$(msg "错误：$*" "Error: $*" "Erro: $*")" >&2; exit 1; }
 info() { echo "· $*" >&2; }
-die_l() { die "$(msg "$1" "$2")"; }
-info_l() { info "$(msg "$1" "$2")"; }
+die_l() { die "$(msg "$1" "$2" "${3:-}")"; }
+info_l() { info "$(msg "$1" "$2" "${3:-}")"; }
 
 usage() {
   if [ "$ARTEX_SCRIPT_LANG" = "zh" ]; then
     sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+  elif [ "$ARTEX_SCRIPT_LANG" = "pt-BR" ]; then
+    cat <<'USAGE'
+=============================================================================
+Script de Redefinição de Senha de Administrador do ARTEX
+
+O usuário de login é sempre ARTEX; a senha é armazenada como hash bcrypt na
+chave auth.password_hash da tabela settings. Este script usa a extensão
+pgcrypto do PostgreSQL para gerar um hash compatível com golang.org/x/crypto/bcrypt.
+
+Modos:
+  local (padrão) -- Conecta via psql local (args CLI > --dsn/$ARTEX_PG_DSN > config.json)
+  docker         -- Executa psql dentro do contêiner postgres (docker compose exec / docker exec)
+
+Exemplos:
+  ./reset-password.sh
+  ./reset-password.sh -p 'NovaSenhaForte!'
+  ./reset-password.sh --dsn postgres://artex:senha@127.0.0.1:5432/artex
+  ./reset-password.sh -H 127.0.0.1 -P 5432 -U artex -W senha -d artex
+  ./reset-password.sh -m docker
+  ./reset-password.sh -m docker -c nome-container-pg --exec docker
+=============================================================================
+USAGE
   else
     cat <<'USAGE'
 =============================================================================
@@ -82,7 +113,7 @@ USAGE
   fi
   exit 0
 }
-# ---- 参数解析 -------------------------------------------------------------
+# ---- Análise de argumentos ------------------------------------------------
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -m|--mode)        MODE="${2:-}"; shift 2 ;;
@@ -99,12 +130,11 @@ while [[ $# -gt 0 ]]; do
     -p|--new-password) NEWPASS="${2:-}"; shift 2 ;;
     -y|--yes)         ASSUME_YES=1; shift ;;
     -h|--help)        usage ;;
-    *) die_l "未知参数：$1（-h 查看用法）" "Unknown option: $1 (-h for usage)" ;;
+    *) die_l "未知参数：$1（-h 查看用法）" "Unknown option: $1 (-h for usage)" "Opção desconhecida: $1 (-h para ajuda)" ;;
   esac
 done
 
-# ---- 从 config.json 读取 database.*（仅 local 模式、且未显式给出连接时）-----
-# 优先用 python3 解析（健壮）；缺 python3 时退回 grep（config.json 为规整分字段）。
+# ---- Leitura de database.* em config.json (apenas modo local) -------------
 read_config_json() {
   local path="$1"
   [[ -f "$path" ]] || return 1
@@ -115,7 +145,6 @@ try:
     d = json.load(open(sys.argv[1])).get("database", {})
 except Exception:
     sys.exit(1)
-# 支持直接给 dsn，或分字段
 if d.get("dsn"):
     print("DSN\t" + d["dsn"]); sys.exit(0)
 for k in ("host","port","user","password","dbname","sslmode"):
@@ -123,7 +152,6 @@ for k in ("host","port","user","password","dbname","sslmode"):
         print(k.upper() + "\t" + str(d[k]))
 PY
   else
-    # 极简后备：逐键 grep（值为字符串或数字）
     local k
     for k in host port user password dbname sslmode; do
       local v
@@ -150,7 +178,7 @@ apply_config_fields() {
   done
 }
 
-# ---- 自动判定模式 ---------------------------------------------------------
+# ---- Detecção automática de modo ------------------------------------------
 if [[ -z "$MODE" ]]; then
   if [[ -n "$DSN$HOST$USER$DBNAME" || -n "${ARTEX_PG_DSN:-}" || -f "${CONFIG:-config.json}" ]]; then
     MODE="local"
@@ -160,22 +188,20 @@ if [[ -z "$MODE" ]]; then
     MODE="local"
   fi
 fi
-info_l "部署模式：$MODE" "Deployment mode: $MODE"
+info_l "部署模式：$MODE" "Deployment mode: $MODE" "Modo de implantação: $MODE"
 
-# ---- 采集新密码 -----------------------------------------------------------
+# ---- Coleta da nova senha -------------------------------------------------
 if [[ -z "$NEWPASS" ]]; then
-  read -r -s -p "$(msg '输入新密码（用户名固定为 ARTEX）：' 'Enter new password (username is ARTEX): ')" NEWPASS; echo >&2
-  [[ -n "$NEWPASS" ]] || die_l "密码不能为空" "Password cannot be empty"
-  read -r -s -p "$(msg '再次输入以确认：' 'Confirm new password: ')" NEWPASS2; echo >&2
-  [[ "$NEWPASS" == "$NEWPASS2" ]] || die_l "两次输入不一致" "Passwords do not match"
+  read -r -s -p "$(msg '输入新密码（用户名固定为 ARTEX）：' 'Enter new password (username is ARTEX): ' 'Digite a nova senha (usuário fixo ARTEX): ')" NEWPASS; echo >&2
+  [[ -n "$NEWPASS" ]] || die_l "密码不能为空" "Password cannot be empty" "A senha não pode ficar vazia"
+  read -r -s -p "$(msg '再次输入以确认：' 'Confirm new password: ' 'Confirme a nova senha: ')" NEWPASS2; echo >&2
+  [[ "$NEWPASS" == "$NEWPASS2" ]] || die_l "两次输入不一致" "Passwords do not match" "As senhas não coincidem"
 fi
-[[ -n "$NEWPASS" ]] || die_l "密码不能为空" "Password cannot be empty"
+[[ -n "$NEWPASS" ]] || die_l "密码不能为空" "Password cannot be empty" "A senha não pode ficar vazia"
 
-# 通过环境变量把密码交给 psql（\getenv 读取，不进入 argv/ps）
+# Passa a senha por variável de ambiente + psql \getenv (nunca aparece em argv/ps)
 export ARTEX_RESET_NEWPASS="$NEWPASS"
 
-# 库内生成 bcrypt 并 upsert；密码用 :'newpw' 自动转义。CREATE EXTENSION 幂等，
-# 若数据库角色无建扩展权限会在此报错（提示见下方 run 的失败分支）。
 SQL=$(cat <<SQL
 \\set ON_ERROR_STOP on
 \\getenv newpw ARTEX_RESET_NEWPASS
@@ -186,29 +212,30 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
 SQL
 )
 
-# ---- 执行 -----------------------------------------------------------------
+# ---- Execução -------------------------------------------------------------
 if [[ "$MODE" == "local" ]]; then
-  # 连接信息优先级：命令行 > --dsn/$ARTEX_PG_DSN > config.json
   if [[ -z "$DSN" && -z "$HOST$USER$DBNAME" ]]; then
     [[ -n "${ARTEX_PG_DSN:-}" ]] && DSN="$ARTEX_PG_DSN"
   fi
   if [[ -z "$DSN" && -z "$HOST$USER$DBNAME" ]]; then
     cfg="${CONFIG:-config.json}"
     if [[ -f "$cfg" ]]; then
-      info_l "从 $cfg 读取数据库配置" "Reading database config from $cfg"
+      info_l "从 $cfg 读取数据库配置" "Reading database config from $cfg" "Lendo configuração do banco em $cfg"
       apply_config_fields < <(read_config_json "$cfg")
     fi
   fi
 
-  command -v psql >/dev/null 2>&1 || die_l "本机未找到 psql（请安装 postgresql-client，或改用 -m docker）" "psql not found locally (install postgresql-client or use -m docker)"
+  command -v psql >/dev/null 2>&1 || die_l "本机未找到 psql（请安装 postgresql-client，或改用 -m docker）" \
+                                           "psql not found locally (install postgresql-client or use -m docker)" \
+                                           "psql não encontrado localmente (instale postgresql-client ou use -m docker)"
 
   declare -a PSQL_ARGS=()
   if [[ -n "$DSN" ]]; then
     PSQL_ARGS=("$DSN")
     target="$DSN"
   else
-    [[ -n "$USER"   ]] || die_l "缺少数据库用户（-U）或有效的 config.json/DSN" "Missing database user (-U) or valid config.json/DSN"
-    [[ -n "$DBNAME" ]] || die_l "缺少数据库名（-d）或有效的 config.json/DSN" "Missing database name (-d) or valid config.json/DSN"
+    [[ -n "$USER"   ]] || die_l "缺少数据库用户（-U）或有效的 config.json/DSN" "Missing database user (-U) or valid config.json/DSN" "Usuário do banco (-U) ou config.json/DSN válido ausente"
+    [[ -n "$DBNAME" ]] || die_l "缺少数据库名（-d）或有效的 config.json/DSN" "Missing database name (-d) or valid config.json/DSN" "Nome do banco (-d) ou config.json/DSN válido ausente"
     HOST="${HOST:-127.0.0.1}"; PORT="${PORT:-5432}"; SSLMODE="${SSLMODE:-disable}"
     PSQL_ARGS=(-h "$HOST" -p "$PORT" -U "$USER" -d "$DBNAME")
     [[ -n "$SSLMODE" ]] && export PGSSLMODE="$SSLMODE"
@@ -216,23 +243,23 @@ if [[ "$MODE" == "local" ]]; then
     target="$USER@$HOST:$PORT/$DBNAME"
   fi
 
-  info_l "目标数据库：$target" "Target database: $target"
+  info_l "目标数据库：$target" "Target database: $target" "Banco de dados alvo: $target"
   if [[ "$ASSUME_YES" -ne 1 ]]; then
-    read -r -p "$(msg '确认在该库重置 ARTEX 密码？[y/N] ' 'Reset ARTEX password in this database? [y/N] ')" ans
-    [[ "$ans" == "y" || "$ans" == "Y" ]] || die_l "已取消" "Cancelled"
+    read -r -p "$(msg '确认在该库重置 ARTEX 密码？[y/N] ' 'Reset ARTEX password in this database? [y/N] ' 'Confirmar redefinição da senha ARTEX neste banco? [s/N] ')" ans
+    [[ "$ans" == "y" || "$ans" == "Y" || "$ans" == "s" || "$ans" == "S" ]] || die_l "已取消" "Cancelled" "Operação cancelada"
   fi
 
   if ! printf '%s\n' "$SQL" | psql "${PSQL_ARGS[@]}" -v ON_ERROR_STOP=1 -q >/dev/null; then
     die_l "写入失败。若报 pgcrypto 权限/缺失，请用具备建扩展权限的角色，或先手动执行 CREATE EXTENSION pgcrypto。" \
-          "Write failed. If pgcrypto is missing or permission was denied, use a role with CREATE EXTENSION privileges or run CREATE EXTENSION pgcrypto first."
+          "Write failed. If pgcrypto is missing or permission was denied, use a role with CREATE EXTENSION privileges or run CREATE EXTENSION pgcrypto first." \
+          "Falha na gravação. Se houver erro de permissão/ausência de pgcrypto, execute antes CREATE EXTENSION pgcrypto como superusuário."
   fi
 
 else
   # ---- docker ----
-  command -v docker >/dev/null 2>&1 || die_l "未找到 docker" "docker not found"
+  command -v docker >/dev/null 2>&1 || die_l "未找到 docker" "docker not found" "docker não encontrado"
   CONTAINER="${CONTAINER:-postgres}"
 
-  # 选择 exec 方式：优先 docker compose exec（服务名），否则 docker exec（容器名）
   if [[ -z "$EXEC_KIND" ]]; then
     if docker compose version >/dev/null 2>&1 && [[ -f docker-compose.yml ]]; then
       EXEC_KIND="compose"
@@ -241,7 +268,6 @@ else
     fi
   fi
 
-  # 容器内的 psql 凭据：优先命令行，其次 .env 的 POSTGRES_*，再退回 compose 默认(artex)
   if [[ -f .env ]]; then
     # shellcheck disable=SC1091
     set -a; . ./.env; set +a
@@ -251,13 +277,14 @@ else
   [[ -n "$DBPASS" ]] && export PGPASSWORD="$DBPASS"
   [[ -z "${PGPASSWORD:-}" && -n "${POSTGRES_PASSWORD:-}" ]] && export PGPASSWORD="$POSTGRES_PASSWORD"
 
-  info_l "目标：容器 $CONTAINER 内 psql -U $DUSER -d $DNAME（exec=$EXEC_KIND）" "Target: psql -U $DUSER -d $DNAME inside container $CONTAINER (exec=$EXEC_KIND)"
+  info_l "目标：容器 $CONTAINER 内 psql -U $DUSER -d $DNAME（exec=$EXEC_KIND）" \
+         "Target: psql -U $DUSER -d $DNAME inside container $CONTAINER (exec=$EXEC_KIND)" \
+         "Alvo: psql -U $DUSER -d $DNAME no contêiner $CONTAINER (exec=$EXEC_KIND)"
   if [[ "$ASSUME_YES" -ne 1 ]]; then
-    read -r -p "$(msg '确认在该容器数据库重置 ARTEX 密码？[y/N] ' 'Reset ARTEX password in this container database? [y/N] ')" ans
-    [[ "$ans" == "y" || "$ans" == "Y" ]] || die_l "已取消" "Cancelled"
+    read -r -p "$(msg '确认在该容器数据库重置 ARTEX 密码？[y/N] ' 'Reset ARTEX password in this container database? [y/N] ' 'Confirmar redefinição da senha ARTEX no banco deste contêiner? [s/N] ')" ans
+    [[ "$ans" == "y" || "$ans" == "Y" || "$ans" == "s" || "$ans" == "S" ]] || die_l "已取消" "Cancelled" "Operação cancelada"
   fi
 
-  # -e 只带名字不带值 → 从当前环境继承，密码不出现在 docker 命令 argv 里。
   declare -a EXEC_CMD
   if [[ "$EXEC_KIND" == "compose" ]]; then
     EXEC_CMD=(docker compose exec -T -e ARTEX_RESET_NEWPASS -e PGPASSWORD "$CONTAINER"
@@ -269,9 +296,10 @@ else
 
   if ! printf '%s\n' "$SQL" | "${EXEC_CMD[@]}" >/dev/null; then
     die_l "写入失败。请确认容器名（-c）、数据库账号（.env 的 POSTGRES_*），以及角色有 pgcrypto 权限。" \
-          "Write failed. Verify the container name (-c), database credentials (.env POSTGRES_*), and pgcrypto extension privileges."
+          "Write failed. Verify the container name (-c), database credentials (.env POSTGRES_*), and pgcrypto extension privileges." \
+          "Falha na gravação. Verifique o nome do contêiner (-c), as credenciais (.env POSTGRES_*) e a permissão da extensão pgcrypto."
   fi
 fi
 
 unset ARTEX_RESET_NEWPASS
-echo "$(msg '✓ 已重置 ARTEX 管理员密码。请用用户名 ARTEX + 新密码登录（无需重启服务）。' '✓ ARTEX admin password reset. Log in with username ARTEX and the new password (no restart needed).')"
+echo "$(msg '✓ 已重置 ARTEX 管理员密码。请用用户名 ARTEX + 新密码登录（无需重启服务）。' '✓ ARTEX admin password reset. Log in with username ARTEX and the new password (no restart needed).' '✓ Senha de administrador ARTEX redefinida. Entre com o usuário ARTEX e a nova senha (não é preciso reiniciar).')"
