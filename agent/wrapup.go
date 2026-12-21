@@ -41,11 +41,11 @@ var wrapupTurnDefaults = map[string]int{
 
 const genericWrapupTurns = 10
 
-const plannerWrapUpDefault = "你本轮规划的步数即将用尽——注意只是【这一轮】结束,系统之后仍会随态势变化再次唤醒你继续规划,并非任务终止,你无需在此收束整个规划。请把本轮已经想清楚的结论落地、别让这一轮白跑,但也【不要为了收尾硬凑意图】(本轮 0 个意图仍是完全正常的结果)：(1) 若已判断出【当前就该派发】的探索方向,用一次 add_intent 批量提交(想好的别憋着不发);(2) 对已被某发现/事实证明达成的目标,调 prove_goal 标记 met(别漏判);(3) 若识别出需要分步的串行利用链,用 TodoWrite 记下,便于下次唤醒接着派。做完直接结束本轮,无需输出总结文本。"
+const plannerWrapUpDefault = "O limite de passos desta rodada de planejamento está prestes a se esgotar — observe que apenas [esta rodada] está terminando; o sistema voltará a acordar você conforme o cenário evoluir, portanto a tarefa não está sendo encerrada e não é preciso concluir todo o planejamento agora. Consolide o que já foi decidido nesta rodada para não desperdiçar o trabalho, mas [não invente intenções artificiais apenas para encerrar] (0 intenções nesta rodada é um resultado perfeitamente normal): (1) se já identificou frentes de exploração prontas para despacho imediato, envie-as em lote com uma chamada de add_intent; (2) para qualquer objetivo já comprovado por achados/fatos, marque como met usando prove_goal; (3) se identificou cadeias de exploração sequenciais em etapas, registre com TodoWrite para retomar na próxima rodada. Encerre esta rodada assim que terminar, sem precisar emitir texto de resumo."
 
-const mainAgentWrapUpDefault = "你的步数即将用尽,本次交互就要结束。不要再发起新的探索/操作。请**单独用一句话纯文本**向用户总结当前进展、关键结论,以及建议的下一步。"
+const mainAgentWrapUpDefault = "Seu limite de passos está prestes a terminar e esta interação será encerrada. Não inicie novas explorações ou ações. Escreva **uma única frase concisa em texto puro** em português do Brasil resumindo ao usuário o progresso atual, as conclusões principais e o próximo passo recomendado."
 
-const genericWrapUpDefault = "你即将因预算耗尽被终止。请先把已完成但未落库的结果写回,再**单独用一句话纯文本**总结你做了什么、得到哪些关键结论(这句会作为本次运行的结果展示)。"
+const genericWrapUpDefault = "Sua execução será encerrada por esgotamento do orçamento de passos. Grave primeiro os resultados já concluídos que ainda não foram persistidos e, em seguida, escreva **uma única frase em texto puro** em português do Brasil resumindo o que foi feito e as principais conclusões obtidas (essa frase será exibida como resultado desta execução)."
 
 // WrapupDefault returns the built-in default wrap-up prompt for an agent key —
 // used by the admin UI as the "restore default" value and empty-field placeholder.
@@ -117,9 +117,9 @@ var taskTimeoutWrapupDefaults = map[string]string{
 	"planner": plannerTaskTimeoutDefault,
 }
 
-const workerTaskTimeoutDefault = "**整个任务已到达超时上限，即将结束**（不是你这次 run 的预算，是整场探索到点了）。这是最后机会：(1) 把你已识别但还没写回的内容【全部】落库——新资产 insert_assets、探索结论/事实 record_fact、确认漏洞 report_finding；(2) 不要再启动任何新命令/探测；(3) **最后单独用一句话纯文本**总结你在本意图上的关键结论。"
+const workerTaskTimeoutDefault = "**A tarefa inteira atingiu o limite de tempo e está sendo encerrada** (não é apenas o orçamento desta rodada, mas o encerramento geral da exploração). Esta é a última oportunidade: (1) persista [tudo] que você já identificou e ainda não gravou — novos ativos com insert_assets, conclusões/fatos com record_fact e vulnerabilidades confirmadas com report_finding; (2) não inicie novos comandos ou sondagens; (3) **ao final, escreva uma única frase em texto puro** em português do Brasil resumindo suas principais conclusões nesta intenção."
 
-const plannerTaskTimeoutDefault = "**整个任务已到达超时上限，即将结束**（不是本轮，是整个任务终止）。请基于当前【全部】事实与发现，做最后一次目标判定：对已被证据证明达成的目标调 prove_goal 标记 met（别漏判）。**不要再生成任何新意图**（此时派意图也不会再被执行）。判定完即收束，无需输出总结文本。"
+const plannerTaskTimeoutDefault = "**A tarefa inteira atingiu o limite de tempo e está sendo encerrada** (não apenas esta rodada). Com base em [todos] os fatos e achados atuais, faça a avaliação final dos objetivos: chame prove_goal para marcar como met cada objetivo comprovado pelas evidências (sem omitir nenhum). **Não gere nenhuma nova intenção** (nenhuma nova intenção será executada neste momento). Encerre imediatamente após a avaliação, sem precisar emitir texto de resumo."
 
 // TaskTimeoutWrapupDefault 返回某 agent 的任务超时内置默认收尾词（供后台占位/恢复默认）。
 func TaskTimeoutWrapupDefault(agentKey string) string {

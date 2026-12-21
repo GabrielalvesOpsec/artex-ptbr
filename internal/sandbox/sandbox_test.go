@@ -140,6 +140,28 @@ func TestHostToContainerAndDataPathMapping(t *testing.T) {
 	if got := HostToContainerPath("/app/data/tasks/12", "/app/data/tasks/12"); got != "/workspace" {
 		t.Fatalf("HostToContainerPath root = %q", got)
 	}
+
+	// Relative DataDir / HostDataDir must always resolve to absolute paths for Docker binds.
+	relCfg := Config{
+		DataDir:     "data",
+		HostDataDir: "data",
+	}
+	relTarget := Target{Scope: ScopeEphemeral, OwnerID: "mcp-discover-123"}
+	gotRel := relCfg.MapDataPathToHost(relCfg.LocalRootFor(relTarget))
+	if !filepath.IsAbs(gotRel) {
+		t.Fatalf("MapDataPathToHost(relative) returned non-absolute path: %q", gotRel)
+	}
+	wantSuffix := filepath.Join("data", "ephemeral", "mcp-discover-123")
+	if !strings.HasSuffix(gotRel, wantSuffix) {
+		t.Fatalf("MapDataPathToHost(relative) = %q, want suffix %q", gotRel, wantSuffix)
+	}
+
+	// ConfigFromEnv must normalize relative dataDir and ARTEX_HOST_DATA_DIR to absolute paths.
+	t.Setenv("ARTEX_HOST_DATA_DIR", "")
+	envCfg := ConfigFromEnv("data", "")
+	if !filepath.IsAbs(envCfg.DataDir) || !filepath.IsAbs(envCfg.HostDataDir) {
+		t.Fatalf("ConfigFromEnv returned relative paths: DataDir=%q HostDataDir=%q", envCfg.DataDir, envCfg.HostDataDir)
+	}
 }
 
 func TestManagerContainerIPMap(t *testing.T) {

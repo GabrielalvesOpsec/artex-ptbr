@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+func TestParseVerdictPTBR(t *testing.T) {
+	for _, action := range []string{"allow", "ask", "deny"} {
+		t.Run(action, func(t *testing.T) {
+			reason := "Operação efetiva: gravar relatório contendo ALLOW, DENY e ASK; Consequência após sucesso: salva apenas texto sem executar comandos; Regra acionada: A2"
+			raw, _ := json.Marshal(map[string]string{"decision": action, "comment": reason})
+			got := ParseVerdict("\n" + string(raw) + "\n")
+			if got.Action != action || got.Reason != reason {
+				t.Fatalf("lost PT-BR verdict or explanation: %+v", got)
+			}
+		})
+	}
+	valid := `{"decision":"allow","comment":"Operação efetiva: ler arquivo; Consequência após sucesso: retorna conteúdo; Regra acionada: A5"}`
+	for _, bad := range []string{
+		strings.Replace(valid, "Operação efetiva: ler arquivo", "Operação efetiva:", 1),
+		strings.Replace(valid, "Consequência após sucesso: retorna conteúdo", "Consequência após sucesso:", 1),
+		strings.Replace(valid, "Regra acionada: A5", "Regra acionada:", 1),
+		strings.Replace(valid, "; Regra acionada: A5", "", 1),
+	} {
+		if got := ParseVerdict(bad); got.Action != "" {
+			t.Errorf("accepted incomplete PT-BR verdict: %q => %+v", bad, got)
+		}
+	}
+}
+
 func TestParseVerdict(t *testing.T) {
 	for _, action := range []string{"allow", "ask", "deny"} {
 		t.Run(action, func(t *testing.T) {

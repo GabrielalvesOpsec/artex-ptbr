@@ -135,27 +135,27 @@ func (s *Server) backupExport(w http.ResponseWriter, r *http.Request) {
 	}
 	passphrase, cfgErr := backupEncryptionPassphrase()
 	if cfgErr != nil {
-		log.Printf("[backup] 加密配置无效：%v", cfgErr)
+		log.Printf("[backup] configuração de criptografia inválida: %v", cfgErr)
 		w.Header().Set("X-Artex-Error-Code", "backup_encryption_invalid")
-		writeProductError(w, 500, "backup_encryption_invalid", "备份加密配置无效，请检查 ARTEX_BACKUP_PASSPHRASE（至少 12 个字符）", nil)
+		writeProductError(w, 500, "backup_encryption_invalid", "Configuração de criptografia de backup inválida; verifique ARTEX_BACKUP_PASSPHRASE (mínimo de 12 caracteres)", nil)
 		return
 	}
 	encrypted := passphrase != ""
 	if !backupMu.TryLock() {
 		w.Header().Set("X-Artex-Error-Code", "backup_busy")
-		writeProductError(w, 409, "backup_busy", "已有备份或恢复正在进行", nil)
+		writeProductError(w, 409, "backup_busy", "Já existe um backup ou restauração em andamento", nil)
 		return
 	}
 	defer backupMu.Unlock()
 	active, err := s.m.pg.CountActiveTasks(r.Context())
 	if err != nil {
-		log.Printf("[backup] 检查运行中任务失败：%v", err)
-		writeProductError(w, 500, "data_unavailable", "检查运行中任务失败", nil)
+		log.Printf("[backup] falha ao verificar tarefas em execução: %v", err)
+		writeProductError(w, 500, "data_unavailable", "Falha ao verificar tarefas em execução", nil)
 		return
 	}
 	if active > 0 {
 		w.Header().Set("X-Artex-Error-Code", "backup_active_tasks")
-		writeProductError(w, 409, "backup_active_tasks", "存在未暂停的运行中或排队中任务，请先暂停或等待任务完成后再下载备份", map[string]any{"count": active})
+		writeProductError(w, 409, "backup_active_tasks", "Existem tarefas em execução ou na fila não pausadas; pause ou aguarde a conclusão antes de baixar o backup", map[string]any{"count": active})
 		return
 	}
 	name := "artex-backup-" + time.Now().Format("20060102-150405") + ".tar.zst"
@@ -174,10 +174,10 @@ func (s *Server) backupExport(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	if err := s.writeBackup(r.Context(), w, passphrase); err != nil {
-		log.Printf("[backup] 导出失败：%v", err)
+		log.Printf("[backup] falha na exportação: %v", err)
 		panic(http.ErrAbortHandler)
 	}
-	log.Printf("[backup] 已导出备份 %s（加密=%v，%s）", name, encrypted, time.Since(started).Round(time.Millisecond))
+	log.Printf("[backup] backup %s exportado (criptografado=%v, %s)", name, encrypted, time.Since(started).Round(time.Millisecond))
 }
 
 func (s *Server) writeBackup(ctx context.Context, out io.Writer, passphrase string) error {
@@ -245,7 +245,7 @@ func (s *Server) writeBackup(ctx context.Context, out io.Writer, passphrase stri
 		defer os.RemoveAll(spool)
 		snapshot = filepath.Join(spool, "index.sqlite")
 		if err := tr.SnapshotIndex(snapshot); err != nil {
-			return fmt.Errorf("快照流量索引: %w", err)
+			return fmt.Errorf("snapshot do índice de tráfego: %w", err)
 		}
 		if err := addBackupFile(tw, snapshot, "files/"+backupTrafficIndex+"/index.sqlite"); err != nil {
 			return err
@@ -405,7 +405,7 @@ func walkBackupTree(root string, visit func(relative string, info fs.FileInfo) (
 			return err
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
-			log.Printf("[backup] 跳过符号链接：%s", current)
+			log.Printf("[backup] link simbólico ignorado: %s", current)
 			return nil
 		}
 		info, err := entry.Info()
@@ -462,7 +462,7 @@ func addBackupEntry(tw *tar.Writer, path, name string, info fs.FileInfo) error {
 	// Exactly the stat'ed size: a file still being appended to is cut at that
 	// point instead of overflowing its tar entry.
 	if _, err := io.CopyN(tw, input, header.Size); err != nil {
-		return fmt.Errorf("读取 %s: %w", path, err)
+		return fmt.Errorf("leitura de %s: %w", path, err)
 	}
 	return nil
 }
@@ -473,33 +473,33 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, running := updHub.snapshot(); running {
-		writeProductError(w, 409, "backup_update_running", "更新正在进行中，无法恢复备份", nil)
+		writeProductError(w, 409, "backup_update_running", "Há uma atualização em andamento; não é possível restaurar o backup", nil)
 		return
 	}
 	if !backupMu.TryLock() {
-		writeProductError(w, 409, "backup_busy", "已有备份或恢复正在进行", nil)
+		writeProductError(w, 409, "backup_busy", "Já existe um backup ou restauração em andamento", nil)
 		return
 	}
 	defer backupMu.Unlock()
 	manifest, restoreID, err := s.stageBackupUpload(r.Context(), r.Body)
 	if err != nil {
-		log.Printf("[backup] 恢复包校验失败：%v", err)
+		log.Printf("[backup] falha na validação do pacote de restauração: %v", err)
 		switch {
 		case errors.Is(err, errBackupPassphraseRequired):
 			w.Header().Set("X-Artex-Error-Code", "backup_passphrase_required")
-			writeProductError(w, 400, "backup_passphrase_required", "备份已加密，请先在服务端配置 ARTEX_BACKUP_PASSPHRASE 后重试", nil)
+			writeProductError(w, 400, "backup_passphrase_required", "O backup está criptografado; configure ARTEX_BACKUP_PASSPHRASE no servidor e tente novamente", nil)
 		case errors.Is(err, errBackupPassphraseInvalid):
 			w.Header().Set("X-Artex-Error-Code", "backup_encryption_invalid")
-			writeProductError(w, 500, "backup_encryption_invalid", "备份加密配置无效，请检查 ARTEX_BACKUP_PASSPHRASE（至少 12 个字符）", nil)
+			writeProductError(w, 500, "backup_encryption_invalid", "Configuração de criptografia de backup inválida; verifique ARTEX_BACKUP_PASSPHRASE (mínimo de 12 caracteres)", nil)
 		case errors.Is(err, errBackupDecrypt):
 			w.Header().Set("X-Artex-Error-Code", "backup_decrypt_failed")
-			writeProductError(w, 400, "backup_decrypt_failed", "备份解密失败：口令错误或文件已损坏", nil)
+			writeProductError(w, 400, "backup_decrypt_failed", "Falha ao descriptografar o backup: frase secreta incorreta ou arquivo corrompido", nil)
 		default:
-			writeProductError(w, 400, "backup_invalid", "备份包无效："+err.Error(), map[string]any{"message": err.Error()})
+			writeProductError(w, 400, "backup_invalid", "Pacote de backup inválido: "+err.Error(), map[string]any{"message": err.Error()})
 		}
 		return
 	}
-	log.Printf("[backup] 已接收备份（版本 %s，创建于 %s），即将重启以完成恢复", manifest.Version, manifest.CreatedAt.Format(time.RFC3339))
+	log.Printf("[backup] backup recebido (versão %s, criado em %s); reiniciando em breve para concluir a restauração", manifest.Version, manifest.CreatedAt.Format(time.RFC3339))
 	writeJSON(w, 202, map[string]any{"ok": true, "restore_id": restoreID, "version": manifest.Version, "created_at": manifest.CreatedAt})
 	go func() {
 		time.Sleep(500 * time.Millisecond)
@@ -525,7 +525,7 @@ func (s *Server) stageBackupUpload(ctx context.Context, body io.Reader) (*backup
 		return nil, "", err
 	}
 	if !encrypted && passphrase != "" {
-		log.Printf("[backup] 恢复未加密的旧格式备份；新导出的备份将使用 %s 加密", backupPassphraseEnv)
+		log.Printf("[backup] restaurando backup legado sem criptografia; novos backups exportados serão criptografados com %s", backupPassphraseEnv)
 	}
 	upload, err := os.MkdirTemp(s.m.dir, backupUploadPrefix)
 	if err != nil {
@@ -542,7 +542,7 @@ func (s *Server) stageBackupUpload(ctx context.Context, body io.Reader) (*backup
 		if tracked.err != nil {
 			err = errors.Join(err, tracked.err)
 		}
-		return nil, "", fmt.Errorf("解包失败: %w", err)
+		return nil, "", fmt.Errorf("falha ao descompactar: %w", err)
 	}
 	manifest, err := readBackupManifest(upload)
 	if err != nil {
@@ -585,43 +585,43 @@ func (s *Server) stageBackupUpload(ctx context.Context, body io.Reader) (*backup
 func readBackupManifest(root string) (*backupManifest, error) {
 	raw, err := os.ReadFile(filepath.Join(root, backupManifestName))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errors.New("缺少 manifest.json（不是 ARTEX 备份包，或文件不完整）")
+		return nil, errors.New("manifest.json ausente (não é um pacote de backup ARTEX ou o arquivo está incompleto)")
 	}
 	if err != nil {
 		return nil, err
 	}
 	var manifest backupManifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return nil, fmt.Errorf("manifest.json 格式错误: %w", err)
+		return nil, fmt.Errorf("formato inválido em manifest.json: %w", err)
 	}
 	if manifest.Format < 1 || manifest.Format > backupFormat {
-		return nil, fmt.Errorf("不支持的备份格式版本 %d（备份可能来自更新的 ARTEX 版本）", manifest.Format)
+		return nil, fmt.Errorf("versão de formato de backup não suportada %d (o backup pode ser de uma versão mais recente do ARTEX)", manifest.Format)
 	}
 	if len(manifest.Tables) == 0 {
-		return nil, errors.New("备份中没有数据库表")
+		return nil, errors.New("nenhuma tabela de banco de dados no backup")
 	}
 	for _, table := range manifest.Tables {
 		if !singleElement(table.Name) || len(table.Columns) == 0 {
-			return nil, fmt.Errorf("备份表名无效: %q", table.Name)
+			return nil, fmt.Errorf("nome de tabela de backup inválido: %q", table.Name)
 		}
 		parts := max(table.Parts, 1)
 		if table.Parts < 0 || parts > backupMaxFiles {
-			return nil, fmt.Errorf("备份表 %s 分片数无效: %d", table.Name, table.Parts)
+			return nil, fmt.Errorf("quantidade de partes inválida para a tabela %s no backup: %d", table.Name, table.Parts)
 		}
 		for part := range parts {
 			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(backupTableCopyPath(table.Name, part)))); err != nil {
-				return nil, fmt.Errorf("缺少表 %s 的数据", table.Name)
+				return nil, fmt.Errorf("dados da tabela %s ausentes", table.Name)
 			}
 		}
 	}
 	for _, name := range manifest.Entries {
 		if !singleElement(name) || strings.HasPrefix(name, ".") {
-			return nil, fmt.Errorf("备份条目名无效: %q", name)
+			return nil, fmt.Errorf("nome de entrada de backup inválido: %q", name)
 		}
 	}
 	for _, name := range manifest.Skills {
 		if !singleElement(name) || strings.HasPrefix(name, ".") {
-			return nil, fmt.Errorf("备份 skill 名无效: %q", name)
+			return nil, fmt.Errorf("nome de skill de backup inválido: %q", name)
 		}
 	}
 	return &manifest, nil
@@ -661,16 +661,16 @@ func ApplyPendingRestore(dataDir, skillDir string) (*BackupRestoreResult, error)
 	manifest, err := readBackupManifest(pending)
 	if err == nil {
 		result.Source, result.Created = manifest.Version, manifest.CreatedAt
-		log.Printf("[backup] 开始恢复备份（版本 %s，创建于 %s）", manifest.Version, manifest.CreatedAt.Format(time.RFC3339))
+		log.Printf("[backup] iniciando restauração do backup (versão %s, criado em %s)", manifest.Version, manifest.CreatedAt.Format(time.RFC3339))
 		err = restoreBackupDatabase(pending, dataDir, manifest)
 	}
 	if err != nil {
 		result.Error = err.Error()
-		log.Printf("[backup] 恢复失败，当前数据保持不变：%v", err)
+		log.Printf("[backup] falha na restauração; os dados atuais foram preservados: %v", err)
 		failed := filepath.Join(dataDir, backupFailedDir)
 		_ = os.RemoveAll(failed)
 		if renameErr := os.Rename(pending, failed); renameErr != nil {
-			log.Printf("[backup] 无法移走失败的恢复包，删除之：%v", renameErr)
+			log.Printf("[backup] não foi possível mover o pacote com falha; removendo: %v", renameErr)
 			_ = os.RemoveAll(pending)
 		}
 		return result, nil
@@ -678,20 +678,20 @@ func ApplyPendingRestore(dataDir, skillDir string) (*BackupRestoreResult, error)
 	if err := installBackupFiles(pending, dataDir, skillDir, manifest); err != nil {
 		// The database is already replaced; do not start the engine on half-installed
 		// files. Returning an error makes main exit non-zero so the supervisor retries.
-		result.Error = "数据库已恢复，但文件替换失败（下次启动会继续）：" + err.Error()
+		result.Error = "Banco de dados restaurado, mas a substituição de arquivos falhou (continuará na próxima inicialização): " + err.Error()
 		log.Printf("[backup] %s", result.Error)
 		return result, err
 	}
 	if err := os.RemoveAll(previous); err != nil {
-		log.Printf("[backup] 清理旧数据失败：%v", err)
+		log.Printf("[backup] falha ao limpar dados antigos: %v", err)
 	}
 	if err := os.RemoveAll(pending); err != nil {
-		result.Error = "恢复已完成，但清理暂存目录失败：" + err.Error()
+		result.Error = "Restauração concluída, mas a limpeza do diretório temporário falhou: " + err.Error()
 		log.Printf("[backup] %s", result.Error)
 		return result, err
 	}
 	result.Applied = true
-	log.Printf("[backup] 备份恢复完成")
+	log.Printf("[backup] restauração do backup concluída")
 	return result, nil
 }
 
@@ -742,7 +742,7 @@ func restoreBackupDatabase(pending, dataDir string, manifest *backupManifest) er
 	if value, ok, _ := pg.GetSetting(settingPythonInterp); ok && strings.TrimSpace(value) != "" {
 		if _, err := os.Stat(strings.TrimSpace(value)); err != nil {
 			if _, err := pg.Exec(`DELETE FROM settings WHERE key=$1`, settingPythonInterp); err != nil {
-				log.Printf("[backup] 清除失效的 python 解释器配置失败：%v", err)
+				log.Printf("[backup] falha ao limpar configuração inválida do interpretador Python: %v", err)
 			}
 		}
 	}
@@ -863,7 +863,7 @@ func installBackupFiles(pending, dataDir, skillDir string, manifest *backupManif
 		}
 		if err := os.Rename(source, destination); err != nil {
 			if err := copyBackupTree(source, destination); err != nil {
-				return fmt.Errorf("安装 skill %s: %w", name, err)
+				return fmt.Errorf("instalar skill %s: %w", name, err)
 			}
 		}
 	}

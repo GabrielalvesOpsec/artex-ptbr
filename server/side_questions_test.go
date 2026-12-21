@@ -277,7 +277,7 @@ func TestSideTaskContextFallbackRequiresUsableContext(t *testing.T) {
 		t.Fatalf("empty task unexpectedly received a context snapshot: %s", w.Body.String())
 	}
 	w = f.call(t, "POST", path, map[string]string{"question": "没有上下文怎么办？", "client_request_id": "empty-context"}, 409)
-	if !strings.Contains(w.Body.String(), "任务上下文") {
+	if !strings.Contains(w.Body.String(), "contexto de tarefa") {
 		t.Fatalf("unhelpful empty-context error: %s", w.Body.String())
 	}
 }
@@ -434,7 +434,7 @@ func TestSideTaskContextModelUnavailableIsDistinct(t *testing.T) {
 		t.Fatalf("GET did not expose model configuration reason: %s", w.Body.String())
 	}
 	w := f.call(t, "POST", path, map[string]string{"question": "配置是否可用？", "client_request_id": "model-error"}, 409)
-	if strings.Contains(w.Body.String(), "任务上下文") || !strings.Contains(w.Body.String(), "模型配置不可用") {
+	if strings.Contains(w.Body.String(), "contexto de tarefa") || !strings.Contains(w.Body.String(), "perfil de modelo para perguntas paralelas está indisponível") {
 		t.Fatalf("wrong model error: %s", w.Body.String())
 	}
 }
@@ -443,7 +443,7 @@ func TestSideConversationMissingSnapshotKeepsAgentCopy(t *testing.T) {
 	f := newSideHTTPFixture(t)
 	_, path := f.conversation(t)
 	w := f.call(t, "POST", path, map[string]string{"question": "没有快照", "client_request_id": "missing"}, 409)
-	if strings.Contains(w.Body.String(), "补充任务描述") || strings.Contains(w.Body.String(), "Planner/Worker") {
+	if strings.Contains(w.Body.String(), "descrição da tarefa") || strings.Contains(w.Body.String(), "Planner/Worker") {
 		t.Fatalf("conversation received task fallback copy: %s", w.Body.String())
 	}
 }

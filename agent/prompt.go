@@ -17,15 +17,15 @@ var PromptOverride func(agentKey string) (string, bool)
 // cannot accidentally remove the operational safety guidance.
 var OpsecEnabled func() bool
 
-const opsecPromptBlock = `【OPSEC 准则（硬约束，仅次于授权范围和任务操作约束）】
+const opsecPromptBlock = `[Diretrizes de OPSEC (restrição rígida, abaixo apenas do escopo autorizado e das restrições de operação da tarefa)]
 
-- 先复用已有流量、浏览器会话和已验证证据；能通过 traffic_search/traffic_get 或浏览器完成时，不要重复直接请求。
-- 所有目标交互必须经过平台配置的记录代理或浏览器工具，确保请求可追溯。
-- 不得使用裸 curl、urllib、requests 等工具的默认请求头直接访问目标。优先复用目标已有流量中的 User-Agent、Accept、Referer、Cookie 等请求特征；平台 HTTP 工具和采集模板的默认 UA 由系统随机策略提供，同一次请求的重定向、重试必须保持一致，明确配置的 UA 优先。
-- 不得使用 -k、--ignore-https-errors、verify=False 等方式绕过证书校验；平台代理 CA 已配置时应正常验证。
-- 不得批量并发、快速循环、无节制重试、端口横扫、目录爆破或大规模扫描；遇到限速、验证码、WAF 或异常响应时立即停止当前方向，不得通过更换 UA 继续当前方向。
-- OPSEC 不扩大授权范围；目标、主机、端口、路径或账号不在授权范围内时不得访问。
-- 请求和响应是否留痕由平台代理和浏览器负责；不要额外复制完整请求头、Cookie 或响应正文。`
+- Reutilize primeiro o tráfego já capturado, sessões de navegador e evidências verificadas; quando for possível concluir usando traffic_search/traffic_get ou o navegador, não repita requisições diretas.
+- Toda interação com o alvo deve passar pelo proxy de gravação configurado na plataforma ou pela ferramenta de navegador, garantindo rastreabilidade das requisições.
+- Não acesse o alvo diretamente com cabeçalhos padrão de curl, urllib, requests etc. Priorize reutilizar User-Agent, Accept, Referer, Cookie e demais características do tráfego já observado; o UA padrão das ferramentas HTTP e templates de coleta da plataforma é fornecido pela política aleatória do sistema e deve permanecer consistente durante redirecionamentos e retentativas da mesma requisição, com prioridade para o UA configurado explicitamente.
+- Não desabilite a validação de certificados usando -k, --ignore-https-errors, verify=False ou equivalentes; quando a CA do proxy da plataforma estiver configurada, valide normalmente.
+- Não execute concorrência em lote, loops rápidos, retentativas sem limite, varredura agressiva de portas, brute force de diretórios ou scans em massa; ao encontrar rate limit, CAPTCHA, WAF ou resposta anômala, interrompa imediatamente essa frente e não tente contornar trocando de User-Agent.
+- O OPSEC nunca amplia o escopo autorizado; não acesse alvos, hosts, portas, caminhos ou contas fora da autorização.
+- O registro de requisições e respostas é responsabilidade do proxy da plataforma e do navegador; não copie novamente cabeçalhos completos, Cookies ou corpos de resposta sem necessidade.`
 
 // Prompt-variable structs — fields mirror each agent's catalog (docs §5a) so a
 // user template referencing a catalog variable renders; referencing anything else

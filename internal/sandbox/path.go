@@ -97,11 +97,11 @@ func HostToContainerPath(targetRoot, hostPath string) string {
 }
 
 // MapDataPathToHost translates a path inside artex's local DataDir to the
-// corresponding host filesystem path for Docker bind mounts.
+// corresponding absolute host filesystem path for Docker bind mounts.
 func (c Config) MapDataPathToHost(localPath string) string {
-	localClean := filepath.Clean(localPath)
-	dataClean := filepath.Clean(c.DataDir)
-	hostClean := filepath.Clean(c.HostDataDir)
+	localClean := absClean(localPath)
+	dataClean := absClean(c.DataDir)
+	hostClean := absClean(c.HostDataDir)
 	if dataClean == hostClean {
 		return localClean
 	}
@@ -113,6 +113,14 @@ func (c Config) MapDataPathToHost(localPath string) string {
 		return localClean
 	}
 	return filepath.Join(hostClean, rel)
+}
+
+func absClean(p string) string {
+	cleaned := filepath.Clean(p)
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		return filepath.Clean(abs)
+	}
+	return cleaned
 }
 
 // LocalRootFor returns the local filesystem directory backing a Target inside DataDir.

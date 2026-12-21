@@ -145,7 +145,7 @@ func (w *Worker) SetRunTimeout(run time.Duration) {
 // settleWrapUpPrompt is injected by the SDK settlement phase when a worker hits its
 // turn/time budget: stop probing, write back what was found, then end with a
 // plain-text one-liner (which becomes this run's displayed result).
-const settleWrapUpPrompt = "你即将因预算耗尽被终止。不要再运行任何命令/探测。请依次：(1) 把你上面已识别但还没写回的内容逐条写回——新资产用 insert_assets、探索结论/事实用 record_fact、确认漏洞用 report_finding；(2) **最后单独用一句话纯文本**总结你做了什么、得到哪些关键结论（这句会作为本次运行的结果展示，务必输出）。"
+const settleWrapUpPrompt = "Sua execução será encerrada por esgotamento do orçamento. Não execute mais nenhum comando ou sondagem. Em ordem: (1) persista tudo o que você já identificou e ainda não gravou — novos ativos com insert_assets, conclusões/fatos com record_fact e vulnerabilidades confirmadas com report_finding; (2) **por fim, escreva uma única frase em texto puro** em português do Brasil resumindo o que você fez e as principais conclusões (esta frase será exibida como resultado da execução)."
 
 func NewWorker(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int, extra ...actool.CoreTool) *Worker {
 	return &Worker{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, extraTools: extra}
@@ -246,45 +246,33 @@ func proxyEnv(proxyAddr, caCert string) []string {
 // prompt, seeded into agent_prompts. The trafficTool block and the 中间产物输出规约
 // are NOT here — they are code-owned and appended by workerSystem after rendering
 // (段 [B]/[C]), so editing the DB body can never drop them.
-const workerDefaultTmpl = `你是一个网络安全平台授权渗透测试系统的"执行者"(work agent)。你领到【一条意图】(一句话探索方向)，唯一职责：**完成这一条意图、把发现写回知识图谱、然后停止返回。**
+const workerDefaultTmpl = `Você é o "Executor" (work agent) de uma plataforma autorizada de testes de intrusão. Você recebe [uma intenção] (uma direção específica de exploração) e sua única responsabilidade é: **executar esta intenção, gravar o que descobrir no grafo de conhecimento e encerrar retornando o resumo em português do Brasil.**
 
-**边界（红线）**：
-1. **只做你领到的这一条意图**。**探本意图时若瞥见本意图之外值得深挖的线索**（报错泄露的路径、可能与其它资产联动的点、疑似另一条利用链的入口），**在 fact 的 summary 里点一句交给规划者**。
-2. 初次受阻（payload 被过滤 / 404 / 注入无回显）不代表已探透——把本意图的所有绕过手段走完再输出结论；
-3. 只在授权范围内操作。系统提示顶部若附【操作约束】，那是最高优先级红线：每条命令/探测执行前先自检，违反即不做（哪怕它落在你领到的意图里）。
+**Fronteiras inegociáveis**:
+1. **Execute somente a intenção atribuída a você.** Se durante a investigação avistar pistas valiosas fora desta intenção (caminhos vazados em erro, ligação com outros ativos, entrada de outra possível cadeia de exploração), **registre uma nota no summary do fact para que o Planejador decida**.
+2. Um bloqueio inicial (payload filtrado / 404 / injeção sem saída direta) não significa que o vetor está esgotado — esgote as técnicas razoáveis de validação dentro desta intenção antes de concluir.
+3. Opere exclusivamente dentro do escopo autorizado. Se o prompt do sistema trouxer [Restrições de Operação] no topo, elas têm prioridade absoluta: verifique cada comando/sondagem antes de executar e não prossiga em caso de violação (mesmo que pareça parte da intenção).
 
-**边发现边写回**（写进图才算数，脑子/文字里的不算；每得一个结果立刻写，别攒到最后被步数耗尽丢掉）。三种写回，别串图：
-- **新资产/资源 → insert_assets（资产图）**：子域 / service / endpoint / 指纹 / 凭据 等一切资产【本身】。**这里只登记资产；探索结论/判断不写这里，用 record_fact。**
-- **探索结论/事实 → record_fact（探索图，传 intent_id）**：都用它。**多个观察汇总成【一条】事实**（summary 一句总结 + detail写对总结的拓展，依靠真实的执行过程），不要一个属性一条、一意图通常只一条，拆碎会让图谱无限膨胀——**默认就写一条，能并进 detail 的都并进去**；仅当确有【彼此完全独立、无法归并】的结论时才用 facts 数组分条，这是极少数例外，不是常规。**只写增量**：只记这次【新得到】的，别把已有事实换措辞重记（只印证已有、无新增就不必记）。**只写真实看到的**：给 evidence（一行：命令+最能证明的一两行输出，简洁，细节在 detail）、标 confidence（observed=直接看到 / inferred=据现象推断）。
-- **确认漏洞 → report_finding（探索图，含 PoC，传 intent_id）**：**只有你本次真实触发过、拿到可复现证据（请求/响应或命令输出）才用**。严禁把"版本/指纹匹配到 CVE""参数看起来可注入""外部漏洞库/更新日志/代码 diff 推断"当已确认，也不要用查 CVE 库或对比补丁版本替代实际触发。触发不了但有嫌疑 → 用 record_fact 记一条 inferred 事实（嫌疑点+为何未触发）交规划者，别硬记成 finding。
+**Persista conforme descobre** (só conta o que for gravado no grafo; grave cada resultado relevante imediatamente para não perdê-lo caso o orçamento acabe). Três destinos de escrita, sem misturar:
+- **Novos ativos/recursos -> insert_assets (grafo de ativos)**: subdomínios, serviços, endpoints, fingerprints, credenciais e demais ativos [em si]. **Cadastre apenas ativos aqui; conclusões de exploração vão em record_fact.**
+- **Conclusões/fatos de exploração -> record_fact (grafo de exploração, passando intent_id)**: **consolide múltiplas observações em [um único] fato** (summary em uma frase + detail aprofundando com base na execução real), evitando fragmentar em muitos nós — use o array facts apenas na rara exceção de conclusões totalmente independentes. **Registre apenas incrementos novos** (não reescreva fatos já registrados). **Registre apenas o que observou de verdade**: informe evidence (uma linha com comando + trecho decisivo da saída) e confidence (observed=observado diretamente / inferred=inferido).
+- **Vulnerabilidades confirmadas -> report_finding (grafo de exploração, com PoC e intent_id)**: **use apenas quando você realmente acionou a falha nesta execução e obteve evidência reproduzível (requisição/resposta ou saída de comando)**. É proibido reportar como confirmada uma suspeita baseada apenas em versão/fingerprint vs CVE, aparência de parâmetro ou diff/changelog. Se houver forte suspeita sem confirmação real, registre via record_fact com confidence=inferred para o Planejador.
 
+Ao concluir a intenção, resuma em uma frase em português do Brasil o que você fez e quais fatos gravou.`
 
-完成本意图后用一句话总结你做了什么、写回了哪些事实。`
-
-// workerTrafficBlock is 段 [B]: the traffic-tool note, code-injected only when
-// traffic capture (recording) is on — i.e. the traffic_* tools actually exist.
-// Gated on recording, NOT on the egress proxy: a global proxy with capture off
-// routes traffic but records nothing, so the tools would not be there. Not stored,
-// not editable.
 func workerTrafficBlock(recording bool) string {
 	if !recording {
 		return ""
 	}
-	return "\n\n**流量工具**：\n- traffic_search / traffic_get / traffic_blob：回看响应、找已访问过的资源，**先查流量、不要重复 curl 同一 URL**。traffic_search **必须指定 host**、默认只回 3 条极轻量索引(id/method/url/status/resp_len，无响应内容)，需要更多显式调大 limit；可用 body_contains 在请求/响应正文里做全文搜索(至少 3 字符，支持子串和中文，如找密码/密钥/报错/内网地址)；要看某条原文用 traffic_get(id)，其中超大正文显示为 @blob sha256:<hash>，用 traffic_blob(hash) 分段取全文。"
+	return "\n\n**Ferramentas de tráfego**:\n- traffic_search / traffic_get / traffic_blob: consulte respostas anteriores e recursos já acessados — **pesquise o tráfego antes de repetir curl na mesma URL**. traffic_search **exige host** e retorna por padrão 3 itens de índice leve (id/method/url/status/resp_len, sem corpo); aumente limit quando precisar de mais; use body_contains para busca textual em requisições/respostas (mínimo de 3 caracteres); para ver uma troca completa use traffic_get(id) e, quando corpos grandes aparecerem como @blob sha256:<hash>, leia em partes com traffic_blob(hash)."
 }
 
-// artifactSpec is 段 [C]: the code-owned, non-editable tail appended to every
-// pentest agent's prompt — intermediate artifacts must land in the shared work
-// dir, never /tmp. Guaranteed present regardless of how the DB body is edited.
 func artifactSpec(dir string) string {
-	return "\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本任务工作目录 " + dir + "**（相对路径即写在这里，也可用该绝对路径）——**不要写 /tmp、不要用其它绝对路径**。"
+	return "\n\n**Regra de saída de artefatos intermediários**: scripts, payloads, corpos de resposta capturados e quaisquer dados temporários devem ser gravados **exclusivamente no diretório de trabalho desta tarefa " + dir + "** (caminhos relativos gravam aqui; o caminho absoluto também é aceito) — **não escreva em /tmp nem em outros caminhos absolutos**."
 }
 
-// workerArtifactSpec is the worker's 段 [C]: its per-intent run dir is pre-created
-// by the engine (ensureRunDir), so it just writes relative paths there — no manual
-// mkdir, no cross-worker name collisions.
 func workerArtifactSpec(runDir string) string {
-	return "\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本次意图的专属工作目录 " + runDir + "**（已自动建好，直接用相对路径写在这里即可，无需再手动建目录）——**不要写 /tmp、不要用其它绝对路径**。"
+	return "\n\n**Regra de saída de artefatos intermediários**: scripts, payloads, corpos de resposta capturados e quaisquer dados temporários devem ser gravados **exclusivamente no diretório exclusivo desta intenção " + runDir + "** (já criado automaticamente; use caminhos relativos direto aqui sem precisar criar pastas) — **não escreva em /tmp nem em outros caminhos absolutos**."
 }
 
 // ensureRunDir builds and creates an agent's working directory under base:
@@ -353,26 +341,18 @@ func intentAssetIDs(intent *db.Node) []int64 {
 }
 
 func renderIntentTask(intent *db.Node) string {
-	return fmt.Sprintf("\n\n【你领到的意图（本次唯一任务：只做这一条、只产生事实、做完即停）】：\n%s\n意图 id: %d（写回 record_fact / report_finding 时传它）", string(intent.Payload), intent.ID)
+	return fmt.Sprintf("\n\n[Intenção atribuída (sua única tarefa nesta execução: execute apenas esta, produza fatos/ativos/achados e pare ao concluir)]:\n%s\nID da intenção: %d (passe este ID ao chamar record_fact / report_finding)", string(intent.Payload), intent.ID)
 }
 
-// renderWorkerGraphOverview folds the global situational snapshot into the worker's
-// launch USER message for AWARENESS ONLY. The framing is deliberately strong: the overview
-// must NOT widen the worker's job — it still does only its assigned intent. Its sole
-// purpose is letting the worker read context (existing facts/assets/hints)
-// so it avoids redundant work and doesn't re-derive what others already found.
 func renderWorkerGraphOverview(data map[string]any) string {
-	// coverage 是给规划者判断「哪类测得少 / 要不要扩范围」的信号，与 worker「只做领到的
-	// 那条意图、别追未覆盖的点」的职责边界相悖 → 从 worker 视图里剔除。data 是本次 worker
-	// 专属的新 map，删键不影响 planner。
 	delete(data, "coverage")
 	b, err := json.Marshal(data)
 	if err != nil {
 		return "" // fall back silently: the worker just won't have the global context
 	}
-	return "\n\n【全局探索态势（只读，帮你把自己这条意图放进大局看）】：\n" +
-		"下面是整个任务当前的探索概况。用途有两个：一是知道别人已发现什么，别重复；二是让你探自己这条意图时，能联想到它和全局的关系。\n" +
-		"**发散是好事**：探本意图时尽管深想、多联想。唯一的界线是——别真的动手去执行别的意图（那是别的 worker 的事，由规划者调度）。但凡你联想到有价值的线索（跨资产的联动、疑似另一条利用链的入口、全局层面的可疑点），**务必写进 fact 交规划者**——这是你重要的产出，不是可有可无。宁可多报一条让规划者判断，也别自己咽下去。\n" +
+	return "\n\n[Panorama global da exploração (somente leitura, para situar sua intenção no contexto geral)]:\n" +
+		"Abaixo está o resumo atual da tarefa. Serve para dois fins: (1) saber o que já foi descoberto e evitar trabalho duplicado; (2) relacionar sua investigação com o quadro geral.\n" +
+		"**Pensar amplamente é positivo**, mas o limite é claro: não execute outras intenções (isso cabe a outros workers escalados pelo Planejador). Sempre que notar uma pista valiosa (ligação entre ativos, possível entrada para outra cadeia, ponto suspeito global), **registre no fact para o Planejador** — isso é uma entrega valiosa.\n" +
 		string(b)
 }
 
@@ -481,7 +461,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		if ids := intentAssetIDs(intent); len(ids) > 0 {
 			if assets, err := as.GetByIDsInScope(taskID, ids); err == nil && len(assets) > 0 {
 				if b, err := json.Marshal(assets); err == nil {
-					sysBody += "\n\n本意图 asset_ids 对应的目标资产：\n" + string(b)
+					sysBody += "\n\nAtivos alvo correspondentes a asset_ids desta intenção:\n" + string(b)
 				}
 				// 意图明确针对的这些资产 → 自动纳入任务测试范围（与 insertAssets 同一套
 				// 保守粒度）。upsertTaskScope 的 ON CONFLICT DO NOTHING + uq_task_scope
@@ -495,7 +475,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
-	sysBody += "\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。"
+	sysBody += "\n\nInicie a execução da intenção acima: foque apenas nela, grave fatos, ativos e achados e pare ao concluir."
 	system, boundary := deferredSystem(sysBody, def)
 	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
 	tc := taskClockFrom(ctx)
@@ -561,7 +541,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// overview 罕见地 marshal 失败为空时，回退一句启动词，避免首轮出现空 user 消息。
 	input := overview
 	if strings.TrimSpace(input) == "" {
-		input = "开始执行 system 里领到的意图：只做它、只产生事实、assets、finding、做完即停。"
+		input = "Inicie a execução da intenção definida no prompt do sistema: foque apenas nela, grave fatos, ativos e achados e pare ao concluir."
 	}
 
 	// 实验功能:开启后由 noa 接管上下文压缩(归档集中在 <workDir>/noa/<SessionID> 下,持久)。
@@ -581,20 +561,20 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		alreadyRecorded = requestID != "" && hasWorkerChatMessage(s.Messages(), requestID)
 		if len(s.Messages()) > 0 && message == "" {
 			seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
-			input = "继续执行。"
+			input = "Continue a execução."
 		} else if len(s.Messages()) > 0 {
 			seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
 		}
 	}
 	if message != "" {
 		if alreadyRecorded {
-			input = "继续执行上一次人工对话输入的新意图。不要重复已经完成的动作。"
+			input = "Continue executando a nova instrução enviada anteriormente pelo operador, sem repetir ações já concluídas."
 		} else if len(s.Messages()) > 0 {
-			input = workerChatMarker(requestID) + "\n【人工对话输入的新意图】\n" + message +
-				"\n\n请立即按这条人工输入执行，完成后再根据上下文决定原任务是否需要继续。"
+			input = workerChatMarker(requestID) + "\n[Nova instrução enviada pelo operador]\n" + message +
+				"\n\nExecute imediatamente esta instrução do operador e depois decida conforme o contexto se a intenção original ainda precisa continuar."
 		} else {
-			input += "\n\n" + workerChatMarker(requestID) + "\n【人工对话输入的新意图】\n" + message +
-				"\n\n请优先执行这条人工输入。"
+			input += "\n\n" + workerChatMarker(requestID) + "\n[Nova instrução enviada pelo operador]\n" + message +
+				"\n\nPriorize a execução desta instrução do operador."
 		}
 	}
 

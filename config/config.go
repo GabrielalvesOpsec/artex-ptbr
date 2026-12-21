@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -136,16 +137,16 @@ func SkillDir() string {
 // DSN came from (for startup logging).
 func PostgresDSN() (dsn, source string, err error) {
 	if v := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN")); v != "" {
-		return v, "环境变量 ARTEX_PG_DSN", nil
+		return v, "variável de ambiente ARTEX_PG_DSN", nil
 	}
 	db := Load().Database
 	if d := strings.TrimSpace(db.DSN); d != "" {
-		return d, "配置文件 " + Path() + " (database.dsn)", nil
+		return d, "arquivo de configuração " + Path() + " (database.dsn)", nil
 	}
 	if db.Host != "" || db.DBName != "" || db.User != "" {
-		return db.buildDSN(), "配置文件 " + Path() + " (database 字段)", nil
+		return db.buildDSN(), "arquivo de configuração " + Path() + " (campos database)", nil
 	}
-	return "", "", fmt.Errorf("未找到数据库配置：环境变量 ARTEX_PG_DSN 未设置，且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", Path())
+	return "", "", fmt.Errorf("configuração de banco de dados não encontrada: a variável de ambiente ARTEX_PG_DSN não está definida e o arquivo de configuração %s não fornece database (dsn ou host/user/dbname). Crie o arquivo de configuração ou defina a variável de ambiente e tente novamente", Path())
 }
 
 func (d Database) buildDSN() string {
@@ -177,16 +178,45 @@ func (d Database) buildDSN() string {
 	return u.String()
 }
 
-// String is a redacted view of the resolved DSN (password masked) for logging.
+var (
+	kvPasswordRe  = regexp.MustCompile(`(?i)(\b(?:password|pass|pwd)\s*=\s*)(?:'[^']*'|"[^"]*"|\S+)`)
+	urlUserInfoRe = regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]*@`)
+)
+
+// Redact returns a redacted view of the resolved DSN (passwords masked) for logging.
+// It handles URL DSNs (userinfo and query params), libpq key=value DSNs, and
+// falls back safely when the input cannot be parsed so secrets are never leaked.
 func Redact(dsn string) string {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		return dsn
+		redacted := urlUserInfoRe.ReplaceAllString(dsn, "${1}****@")
+		redacted = kvPasswordRe.ReplaceAllString(redacted, "${1}****")
+		if redacted == dsn && dsn != "" {
+			return "<DSN inválida redigida>"
+		}
+		return redacted
+	}
+	if u.Scheme == "" && strings.Contains(dsn, "=") {
+		return kvPasswordRe.ReplaceAllString(dsn, "${1}****")
 	}
 	if u.User != nil {
 		if _, hasPw := u.User.Password(); hasPw {
 			u.User = url.UserPassword(u.User.Username(), "****")
 		}
 	}
-	return fmt.Sprintf("%s", u.String())
+	if u.RawQuery != "" {
+		q := u.Query()
+		changed := false
+		for k := range q {
+			lk := strings.ToLower(k)
+			if lk == "password" || lk == "pass" || lk == "pwd" {
+				q.Set(k, "****")
+				changed = true
+			}
+		}
+		if changed {
+			u.RawQuery = q.Encode()
+		}
+	}
+	return u.String()
 }

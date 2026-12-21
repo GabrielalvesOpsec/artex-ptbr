@@ -104,15 +104,15 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		defer s.concMu.Unlock()
 		current, exists := s.m.Task(t.ID)
 		if !exists || current != t || s.engine.IsDeleting(t.ID) {
-			return out, fmt.Errorf("任务正在删除，无法控制")
+			return out, fmt.Errorf("a tarefa está sendo excluída; não é possível controlá-la")
 		}
 		if !s.engine.beginTaskOperation(t.ID) {
-			return out, fmt.Errorf("任务正在删除，无法控制")
+			return out, fmt.Errorf("a tarefa está sendo excluída; não é possível controlá-la")
 		}
 		defer s.engine.decInflight(t.ID)
 		lifecycle := t.lifecycleSnapshot()
 		if isTerminalStatus(lifecycle.Status) {
-			return out, fmt.Errorf("终态任务不能执行暂停")
+			return out, fmt.Errorf("não é possível pausar uma tarefa já finalizada")
 		}
 		if lifecycle.Paused {
 			if pauseCause != agent.AbortPausedBySchedule {
@@ -145,7 +145,7 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 				out.Status = "paused"
 				return out, nil
 			}
-			return out, fmt.Errorf("任务已经暂停")
+			return out, fmt.Errorf("a tarefa já está pausada")
 		}
 		wasQueued := lifecycle.Queued
 		wasEnginePaused := s.engine.IsPaused(t.ID)
@@ -189,7 +189,7 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 	default:
 		return out, fmt.Errorf("action must be pause|resume")
 	}
-	log.Printf("[task] #%s %s", t.ID, map[string]string{"pause": "已暂停", "resume": "已继续"}[action])
+	log.Printf("[task] #%s %s", t.ID, map[string]string{"pause": "pausada", "resume": "retomada"}[action])
 	return out, nil
 }
 
@@ -209,10 +209,10 @@ func (s *Server) resumeOrReopenTask(t *Task, cause error) (taskControlResult, er
 			return s.applyTaskControlWithCause(t, "resume", cause)
 		}
 		if lifecycle.Queued {
-			return out, fmt.Errorf("任务当前已在排队等待运行，无需恢复")
+			return out, fmt.Errorf("a tarefa já está na fila aguardando execução; não é necessário retomar")
 		}
 		if s.engine.Started(t.ID) {
-			return out, fmt.Errorf("任务当前正在运行，无需恢复")
+			return out, fmt.Errorf("a tarefa já está em execução; não é necessário retomar")
 		}
 		mode := s.resumeAdmissionMode(t)
 		queued, err := s.admitTask(t, mode)
@@ -225,13 +225,13 @@ func (s *Server) resumeOrReopenTask(t *Task, cause error) (taskControlResult, er
 	}
 
 	if !s.engine.beginTaskOperation(t.ID) {
-		return out, fmt.Errorf("任务正在删除，无法恢复")
+		return out, fmt.Errorf("a tarefa está sendo excluída; não é possível retomá-la")
 	}
 	defer s.engine.decInflight(t.ID)
 
 	current, exists := s.m.Task(t.ID)
 	if !exists || current != t || s.engine.IsDeleting(t.ID) {
-		return out, fmt.Errorf("任务正在删除，无法恢复")
+		return out, fmt.Errorf("a tarefa está sendo excluída; não é possível retomá-la")
 	}
 	lifecycle = t.lifecycleSnapshot()
 	if !isTerminalStatus(lifecycle.Status) {
@@ -257,7 +257,7 @@ func (s *Server) resumeOrReopenTask(t *Task, cause error) (taskControlResult, er
 		if gErr == nil && len(goals) == 0 && lifecycle.FirstRunAt == 0 {
 			mode = "bootstrap"
 		} else {
-			return out, fmt.Errorf("任务所有目标均已达成且没有待执行(open)的意图，无法直接恢复；请先通过 set_goals/set_task_goals 新增目标，或通过 add_intent/add_task_intent 下发新意图（系统会自动将任务拉回运行态）")
+			return out, fmt.Errorf("todos os objetivos da tarefa já foram concluídos e não há intenções pendentes (open) para retomar diretamente; adicione novos objetivos via set_goals/set_task_goals ou novas intenções via add_intent/add_task_intent (o sistema retomará a tarefa automaticamente)")
 		}
 	}
 	queued, err := s.admitTask(t, mode)
@@ -266,12 +266,12 @@ func (s *Server) resumeOrReopenTask(t *Task, cause error) (taskControlResult, er
 	}
 	out.Queued = queued
 	out.Status = map[bool]string{true: "queued", false: "running"}[queued]
-	summary := "任务已重新打开，继续执行剩余探索任务"
+	summary := "Tarefa reaberta; continuando as explorações restantes"
 	if queued {
-		summary = "任务已重新打开并进入排队，等待运行槽位"
+		summary = "Tarefa reaberta e colocada na fila aguardando slot de execução"
 	}
 	s.engine.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
-	log.Printf("[task] #%s 已重新打开继续运行 (from=%s status=%s)", t.ID, lifecycle.Status, out.Status)
+	log.Printf("[task] #%s reaberta para continuar execução (from=%s status=%s)", t.ID, lifecycle.Status, out.Status)
 	return out, nil
 }
 
@@ -297,7 +297,7 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 	}
 	if node == nil {
 		if inherited, sourceErr := t.Store.GetNodeWithSources(iid); sourceErr == nil && inherited != nil && inherited.Inherited {
-			return out, fmt.Errorf("继承意图为只读，不能控制")
+			return out, fmt.Errorf("intenções herdadas são somente leitura e não podem ser controladas")
 		}
 		return out, fmt.Errorf("intent not found")
 	}
@@ -307,7 +307,7 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 	switch action {
 	case "pause":
 		if node.State != "running" {
-			return out, fmt.Errorf("仅运行中的意图可以暂停")
+			return out, fmt.Errorf("somente intenções em execução podem ser pausadas")
 		}
 		if err := s.engine.ControlWork(ctx, iid, "pause"); err != nil {
 			return out, err
@@ -315,14 +315,14 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 		out.State = "paused"
 	case "resume":
 		if node.State != "paused" {
-			return out, fmt.Errorf("仅已暂停的意图可以恢复")
+			return out, fmt.Errorf("somente intenções pausadas podem ser retomadas")
 		}
 		changed, err := t.Store.CompareAndSetIntentState(iid, "paused", "open")
 		if err != nil {
 			return out, err
 		}
 		if !changed {
-			return out, fmt.Errorf("%w: 意图不再是 paused 状态", db.ErrIntentStateConflict)
+			return out, fmt.Errorf("%w: a intenção não está mais no estado paused", db.ErrIntentStateConflict)
 		}
 		t.Notify()
 		out.State = "open"
@@ -334,11 +334,11 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 		//     孤立数据;共享节点、goal、任务根事实保留。
 		// 两种模式都用 cancelled 触发告知 planner(意图内容 + 删除原因),让它据此重规划。
 		if node.State != "running" && node.State != "paused" && node.State != "open" {
-			return out, fmt.Errorf("仅待领/运行中/已暂停的意图可以删除")
+			return out, fmt.Errorf("somente intenções pendentes, em execução ou pausadas podem ser excluídas")
 		}
 		reason = strings.TrimSpace(reason)
 		if reason == "" {
-			return out, fmt.Errorf("请填写删除原因")
+			return out, fmt.Errorf("informe o motivo da exclusão")
 		}
 		if node.State == "running" {
 			if err := s.engine.ControlWork(ctx, iid, "cancel"); err != nil {
@@ -385,7 +385,7 @@ func (s *Server) controlTasksBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	taskIDs := normalizeBatchTaskIDs(req.TaskIDs)
 	if len(taskIDs) == 0 || len(taskIDs) > maxBatchControlIDs {
-		writeErr(w, 400, fmt.Sprintf("task_ids 数量必须为 1-%d", maxBatchControlIDs))
+		writeErr(w, 400, fmt.Sprintf("a quantidade de task_ids deve ser entre 1 e %d", maxBatchControlIDs))
 		return
 	}
 	items := make([]batchControlItem, 0, len(taskIDs))

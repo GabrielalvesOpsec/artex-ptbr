@@ -27,10 +27,10 @@ var releaseRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 func configuredRepo() (string, error) {
 	repo := strings.TrimSpace(Repo)
 	if repo == "" {
-		return "", fmt.Errorf("一键更新未配置发布仓库（构建时通过 -ldflags 设置 selfupdate.Repo）")
+		return "", fmt.Errorf("repositório de releases não configurado para atualização com um clique (defina selfupdate.Repo via -ldflags no build)")
 	}
 	if !releaseRepoPattern.MatchString(repo) {
-		return "", fmt.Errorf("更新发布仓库格式无效: %q", repo)
+		return "", fmt.Errorf("formato do repositório de releases inválido: %q", repo)
 	}
 	return repo, nil
 }
@@ -80,23 +80,23 @@ func ParseProxy(raw string) (*url.URL, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("代理地址格式无效")
+		return nil, fmt.Errorf("formato do endereço de proxy inválido")
 	}
 	switch u.Scheme {
 	case "http", "https", "socks5", "socks5h":
 	default:
-		return nil, fmt.Errorf("代理协议须为 http、https、socks5 或 socks5h")
+		return nil, fmt.Errorf("o protocolo do proxy deve ser http, https, socks5 ou socks5h")
 	}
 	if u.Hostname() == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("代理地址须包含主机，且不能包含路径、查询或片段")
+		return nil, fmt.Errorf("o endereço do proxy deve conter um host e não pode incluir caminho, query ou fragmento")
 	}
 	if port := u.Port(); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
-			return nil, fmt.Errorf("代理端口须在 1–65535 之间")
+			return nil, fmt.Errorf("a porta do proxy deve estar entre 1 e 65535")
 		}
 	} else if strings.HasSuffix(u.Host, ":") {
-		return nil, fmt.Errorf("代理端口不能为空")
+		return nil, fmt.Errorf("a porta do proxy não pode ficar vazia")
 	}
 	return u, nil
 }
@@ -121,7 +121,7 @@ func NewClient(proxy string) (*http.Client, error) {
 		Timeout:   30 * time.Minute, // 下载整包，不能按请求级超时卡死
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
-				return fmt.Errorf("重定向次数过多")
+				return fmt.Errorf("limite de redirecionamentos excedido")
 			}
 			return checkURL(req.URL)
 		},
@@ -131,10 +131,10 @@ func NewClient(proxy string) (*http.Client, error) {
 // checkURL 强制 https + 域名白名单。
 func checkURL(u *url.URL) error {
 	if u.Scheme != "https" {
-		return fmt.Errorf("拒绝非 HTTPS 地址: %s", u.Scheme+"://"+u.Host)
+		return fmt.Errorf("URL não HTTPS bloqueada: %s", u.Scheme+"://"+u.Host)
 	}
 	if !allowedHosts[strings.ToLower(u.Hostname())] {
-		return fmt.Errorf("拒绝非 GitHub 域名: %s", u.Hostname())
+		return fmt.Errorf("domínio fora do GitHub bloqueado: %s", u.Hostname())
 	}
 	return nil
 }
@@ -157,26 +157,26 @@ func FetchLatest(ctx context.Context, c *http.Client) (*Release, error) {
 
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("访问 GitHub 失败（可在版本与更新中配置更新代理）: %w", err)
+		return nil, fmt.Errorf("falha ao acessar o GitHub (você pode configurar um proxy em Versão e Atualizações): %w", err)
 	}
 	defer resp.Body.Close()
 
 	switch {
 	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusTooManyRequests:
 		// 未认证的 GitHub API 是每 IP 每小时 60 次，共用出口 IP 时很容易撞上。
-		return nil, fmt.Errorf("GitHub 接口限流（每小时 60 次），请稍后再试")
+		return nil, fmt.Errorf("limite de taxa da API do GitHub atingido (60 req/hora); tente novamente mais tarde")
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, fmt.Errorf("仓库 %s 不可访问或尚未发布正式版本", repo)
+		return nil, fmt.Errorf("o repositório %s está inacessível ou ainda não possui release estável", repo)
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("GitHub 返回 %d", resp.StatusCode)
+		return nil, fmt.Errorf("GitHub retornou HTTP %d", resp.StatusCode)
 	}
 
 	var rel Release
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return nil, fmt.Errorf("解析 Release 失败: %w", err)
+		return nil, fmt.Errorf("falha ao interpretar Release: %w", err)
 	}
 	if strings.TrimSpace(rel.TagName) == "" {
-		return nil, fmt.Errorf("Release 缺少 tag")
+		return nil, fmt.Errorf("Release sem tag")
 	}
 	return &rel, nil
 }

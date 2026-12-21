@@ -137,7 +137,7 @@ const (
 // TrafficSearchDescription is persisted into the tool catalog for new and
 // upgraded installations. Keep it in the traffic package so the runtime tool
 // and the catalog migration cannot drift apart.
-const TrafficSearchDescription = "查询记录代理与透明网关已抓取的目标流量（HTTP/HTTPS 默认按 host 过滤，支持裸主机、主机:端口或完整 URL，可再按 URL 子串或正文关键词过滤；也可通过 protocol='tcp'|'tls'|'udp'|'dns' 查询非 HTTP 原始 TCP/UDP 连接和 DNS 解析记录，支持按 action='block' 查出口拦截记录）。HTTP 流量仅返回轻量索引(id/method/url/status/resp_len)，需用 traffic_get 核实正文后再交给 bind_finding_traffic。"
+const TrafficSearchDescription = "Consulta o tráfego do alvo capturado pelo proxy de gravação e pelo gateway transparente (HTTP/HTTPS exige filtro por host — aceita host puro, host:porta ou URL completa — e permite filtrar por substring de URL ou palavra-chave no corpo; também aceita protocol='tcp'|'tls'|'udp'|'dns' para consultar conexões TCP/UDP brutas não-HTTP e registros de resolução DNS, e action='block' para bloqueios de saída). Para tráfego HTTP, retorna apenas um índice leve (id/method/url/status/resp_len); use traffic_get para inspecionar o corpo antes de chamar bind_finding_traffic."
 
 // Traffic runs the recording proxy and owns the file tree + index.
 type Traffic struct {
@@ -420,7 +420,7 @@ func (t *Traffic) initIndex() error {
 	}
 	t.incrementalVacuum = mode == autoVacuumIncremental
 	if !t.incrementalVacuum {
-		log.Printf("[traffic] 索引库未启用增量回收（auto_vacuum=%d）：删除流量不会缩小 index.sqlite，需要执行一次存储压缩来转换", mode)
+		log.Printf("[traffic] índice sem recuperação incremental (auto_vacuum=%d): excluir tráfego não reduzirá index.sqlite até que uma compactação de armazenamento seja executada", mode)
 	}
 	if _, err := conn.ExecContext(ctx, indexSchema); err != nil {
 		return err
@@ -432,7 +432,7 @@ func (t *Traffic) initIndex() error {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, ftsSchema); err != nil {
-		log.Printf("[traffic] 全文索引不可用，正文搜索将被禁用（元数据搜索不受影响）：%v", err)
+		log.Printf("[traffic] índice de texto completo indisponível; busca por corpo desativada (busca por metadados não é afetada): %v", err)
 		return nil
 	}
 	t.fts = true
@@ -556,17 +556,17 @@ func ValidateProxyURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("解析代理地址 %q: %w", raw, err)
+		return nil, fmt.Errorf("analisar endereço de proxy %q: %w", raw, err)
 	}
 	switch u.Scheme {
 	case "http", "https", "socks5":
 	case "":
-		return nil, fmt.Errorf("代理 %q 缺少协议(用 http://、https:// 或 socks5://)", raw)
+		return nil, fmt.Errorf("proxy %q sem protocolo (use http://, https:// ou socks5://)", raw)
 	default:
-		return nil, fmt.Errorf("不支持的代理协议 %q(用 http、https 或 socks5)", u.Scheme)
+		return nil, fmt.Errorf("protocolo de proxy %q não suportado (use http, https ou socks5)", u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("代理 %q 缺少主机地址", raw)
+		return nil, fmt.Errorf("proxy %q sem endereço de host", raw)
 	}
 	return u, nil
 }
@@ -738,7 +738,7 @@ func (t *Traffic) maybePassthrough(f *mproxy.Flow, err error) {
 		return
 	}
 	if _, loaded := t.pass.LoadOrStore(host, struct{}{}); !loaded {
-		log.Printf("[traffic] 与 %s 的 MITM 出错，改为透传（该 host 后续直连目标、不再记录，但请求照常）：%v", host, err)
+		log.Printf("[traffic] erro no MITM com %s; alternando para passthrough (conexões futuras para este host irão direto ao alvo sem gravação, mantendo as requisições normais): %v", host, err)
 	}
 }
 
@@ -780,7 +780,7 @@ func (t *Traffic) record(f *mproxy.Flow) {
 
 	tx, err := t.db.Begin()
 	if err != nil {
-		log.Printf("[traffic] 记录 %s 失败（开启事务）：%v", url, err)
+		log.Printf("[traffic] falha ao gravar %s (iniciar transação): %v", url, err)
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
@@ -806,14 +806,14 @@ VALUES(?,?,?,?,?,?,?,?,?,?,'',?,?,?,?,?,?)`,
 	}
 	rowid, err := res.LastInsertId()
 	if err != nil {
-		log.Printf("[traffic] 记录 %s 失败（取 rowid）：%v", url, err)
+		log.Printf("[traffic] falha ao gravar %s (obter rowid): %v", url, err)
 		return
 	}
 
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
 VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
-		log.Printf("[traffic] 记录 %s 失败（写正文）：%v", url, err)
+		log.Printf("[traffic] falha ao gravar %s (gravar corpo): %v", url, err)
 		return
 	}
 
@@ -822,7 +822,7 @@ VALUES(?,?,?,?,?,?,?)`,
 			continue
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, h, id); err != nil {
-			log.Printf("[traffic] 记录 %s 失败（登记 blob 引用）：%v", url, err)
+			log.Printf("[traffic] falha ao gravar %s (registrar referência de blob): %v", url, err)
 			return
 		}
 	}
@@ -832,13 +832,13 @@ VALUES(?,?,?,?,?,?,?)`,
 		// fully searchable even though only its preview is stored inline.
 		idx := strings.Join([]string{url, reqHead, reqB.index, respHead, respB.index}, "\n")
 		if _, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, idx); err != nil {
-			log.Printf("[traffic] 记录 %s 失败（写全文索引）：%v", url, err)
+			log.Printf("[traffic] falha ao gravar %s (gravar índice de texto completo): %v", url, err)
 			return
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		log.Printf("[traffic] 记录 %s 失败（提交）：%v", url, err)
+		log.Printf("[traffic] falha ao gravar %s (commit): %v", url, err)
 	}
 }
 
@@ -877,13 +877,13 @@ func (t *Traffic) spill(body []byte, contentType string) storedBody {
 	// the store only ever holds bodies above maxInlineBody, deduplicated by hash.
 	blobDir := filepath.Join(t.dir, "_blobs", "sha256", h[:2])
 	if err := os.MkdirAll(blobDir, 0o755); err != nil {
-		log.Printf("[traffic] 创建 blob 目录失败：%v", err)
+		log.Printf("[traffic] falha ao criar diretório de blobs: %v", err)
 		return storedBody{inline: clipBytes(body, blobPreview), index: indexText()}
 	}
 	blobPath := filepath.Join(blobDir, h+".bin")
 	if _, err := os.Stat(blobPath); os.IsNotExist(err) {
 		if err := os.WriteFile(blobPath, body, 0o644); err != nil {
-			log.Printf("[traffic] 写 blob %s 失败：%v", h, err)
+			log.Printf("[traffic] falha ao gravar blob %s: %v", h, err)
 			return storedBody{inline: clipBytes(body, blobPreview), index: indexText()}
 		}
 	}
@@ -1025,7 +1025,7 @@ func (t *Traffic) blobPath(hash string) (string, error) {
 	// Validated as pure hex before touching the filesystem, so a crafted hash can
 	// never traverse out of the blob directory.
 	if !blobHashRe.MatchString(hash) {
-		return "", fmt.Errorf("非法的 blob hash")
+		return "", fmt.Errorf("hash de blob inválido")
 	}
 	for _, p := range []string{
 		filepath.Join(t.dir, "_blobs", "sha256", hash[:2], hash+".bin"),
@@ -1035,7 +1035,7 @@ func (t *Traffic) blobPath(hash string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("blob %s 不存在", hash)
+	return "", fmt.Errorf("blob %s não encontrado", hash)
 }
 
 // Blob opens a spilled body for streaming; the caller must close the file.
@@ -1377,7 +1377,7 @@ FROM exchange_bodies b JOIN exchanges e ON e.id=b.id WHERE b.id=?`, id).
 		return "", "", err
 	}
 	if strings.TrimSpace(rel) == "" {
-		return "", "", fmt.Errorf("exchange %s 无正文记录", id)
+		return "", "", fmt.Errorf("registro de tráfego %s sem corpo armazenado", id)
 	}
 	rb, _ := os.ReadFile(filepath.Join(t.dir, rel, "request.http"))
 	pb, _ := os.ReadFile(filepath.Join(t.dir, rel, "response.http"))
@@ -1522,7 +1522,7 @@ func (t *Traffic) DeleteHost(host string) (int64, error) {
 		return 0, errors.Join(err, restoreTrees(stageDir, moves))
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, errors.Join(fmt.Errorf("提交流量索引删除: %w", err), restoreTrees(stageDir, moves))
+		return 0, errors.Join(fmt.Errorf("confirmar exclusão no índice de tráfego: %w", err), restoreTrees(stageDir, moves))
 	}
 	t.reapStage(stageDir)
 	if n > 0 {
@@ -1573,7 +1573,7 @@ func (t *Traffic) DeleteAll() (deleted int64, reclaimed int64, err error) {
 		return 0, 0, errors.Join(err, restoreTrees(stageDir, moves))
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, 0, errors.Join(fmt.Errorf("提交流量索引删除: %w", err), restoreTrees(stageDir, moves))
+		return 0, 0, errors.Join(fmt.Errorf("confirmar exclusão no índice de tráfego: %w", err), restoreTrees(stageDir, moves))
 	}
 	t.reapStage(stageDir)
 	if err := t.gcBlobs(); err != nil {
@@ -1582,7 +1582,7 @@ func (t *Traffic) DeleteAll() (deleted int64, reclaimed int64, err error) {
 	if err := t.compactIndex(); err != nil {
 		// The deletion is already durable; compaction is disk space, not
 		// correctness, so it must not turn a completed purge into a failed one.
-		log.Printf("[traffic] 压实索引失败：%v", err)
+		log.Printf("[traffic] falha ao compactar índice: %v", err)
 		return deleted, 0, nil
 	}
 	return deleted, before - t.indexBytes(), nil
@@ -1624,14 +1624,14 @@ func (t *Traffic) compactIndex() error {
 		// A full merge, not the bounded one reclaim uses: with the index emptied
 		// there is nothing left to merge, so this only discards the tombstones.
 		if _, err := conn.ExecContext(ctx, `INSERT INTO ex_fts(ex_fts) VALUES('optimize')`); err != nil {
-			return fmt.Errorf("合并全文索引: %w", err)
+			return fmt.Errorf("mesclar índice de texto completo: %w", err)
 		}
 	}
 	if _, err := conn.ExecContext(ctx, `PRAGMA auto_vacuum=incremental`); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
-		return fmt.Errorf("压实索引: %w", err)
+		return fmt.Errorf("compactar índice: %w", err)
 	}
 	var mode int
 	if err := conn.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
@@ -1641,7 +1641,7 @@ func (t *Traffic) compactIndex() error {
 	// space on their own instead of waiting for another purge.
 	t.incrementalVacuum = mode == autoVacuumIncremental
 	if _, err := conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return fmt.Errorf("截断 WAL: %w", err)
+		return fmt.Errorf("truncar WAL: %w", err)
 	}
 	return nil
 }
@@ -1653,18 +1653,18 @@ func (t *Traffic) deleteWhere(tx *sql.Tx, where string, args ...any) (int64, err
 	if t.fts {
 		// ex_fts is contentless and addressed by rowid, hence the rowid sub-select.
 		if _, err := tx.Exec(`DELETE FROM ex_fts WHERE rowid IN (SELECT rowid FROM exchanges WHERE `+where+`)`, args...); err != nil {
-			return 0, fmt.Errorf("删除全文索引: %w", err)
+			return 0, fmt.Errorf("excluir índice de texto completo: %w", err)
 		}
 	}
 	if _, err := tx.Exec(`DELETE FROM exchange_bodies WHERE id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
-		return 0, fmt.Errorf("删除正文: %w", err)
+		return 0, fmt.Errorf("excluir corpos: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM blob_refs WHERE exchange_id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
-		return 0, fmt.Errorf("删除 blob 引用: %w", err)
+		return 0, fmt.Errorf("excluir referências de blob: %w", err)
 	}
 	res, err := tx.Exec(`DELETE FROM exchanges WHERE `+where, args...)
 	if err != nil {
-		return 0, fmt.Errorf("删除索引行: %w", err)
+		return 0, fmt.Errorf("excluir linhas do índice: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
@@ -1735,7 +1735,7 @@ func (t *Traffic) stageTreesForArchive(dirs, hosts []string, archiveID, taskID i
 			if os.IsNotExist(err) {
 				continue
 			}
-			return stageDir, moves, fmt.Errorf("检查历史流量目录 %s: %w", source, err)
+			return stageDir, moves, fmt.Errorf("inspecionar diretório histórico de tráfego %s: %w", source, err)
 		}
 		planned = append(planned, stagedTrafficPath{source: source})
 	}
@@ -1749,10 +1749,10 @@ func (t *Traffic) stageTreesForArchive(dirs, hosts []string, archiveID, taskID i
 	}
 	parent := filepath.Join(t.dir, "_delete_staging")
 	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", nil, fmt.Errorf("创建流量暂存目录: %w", err)
+		return "", nil, fmt.Errorf("criar diretório temporário de tráfego: %w", err)
 	}
 	if stageDir, err = os.MkdirTemp(parent, "hosts-"); err != nil {
-		return "", nil, fmt.Errorf("创建流量暂存目录: %w", err)
+		return "", nil, fmt.Errorf("criar diretório temporário de tráfego: %w", err)
 	}
 	journal := hostDeleteStageJournal{Version: 1, ArchiveID: archiveID, TaskID: taskID, Hosts: uniqueHosts}
 	for i := range planned {
@@ -1766,7 +1766,7 @@ func (t *Traffic) stageTreesForArchive(dirs, hosts []string, archiveID, taskID i
 	for _, move := range planned {
 		source, staged := move.source, move.staged
 		if err := os.Rename(source, staged); err != nil {
-			return stageDir, moves, fmt.Errorf("移出历史流量目录 %s: %w", source, err)
+			return stageDir, moves, fmt.Errorf("mover diretório histórico de tráfego %s: %w", source, err)
 		}
 		moves = append(moves, stagedTrafficPath{source: source, staged: staged})
 	}
@@ -1830,7 +1830,7 @@ func (t *Traffic) reapStage(stageDir string) {
 	}
 	t.reaping.Go(func() {
 		if err := os.RemoveAll(stageDir); err != nil {
-			log.Printf("[traffic] 清理历史流量目录 %s 失败：%v", stageDir, err)
+			log.Printf("[traffic] falha ao limpar diretório histórico de tráfego %s: %v", stageDir, err)
 		}
 	})
 }
@@ -1896,7 +1896,7 @@ func (t *Traffic) stageDeleteHostsExact(hosts []string, archiveID, taskID int64)
 	stage := &HostDeleteStage{traffic: t}
 	fail := func(cause error) (*HostDeleteStage, error) {
 		if rollbackErr := stage.rollbackLocked(); rollbackErr != nil {
-			return nil, errors.Join(cause, fmt.Errorf("回滚流量删除: %w", rollbackErr))
+			return nil, errors.Join(cause, fmt.Errorf("reverter exclusão de tráfego: %w", rollbackErr))
 		}
 		return nil, cause
 	}
@@ -1980,17 +1980,17 @@ func (t *Traffic) RecoverHostDeleteStages(archiveCommitted func(int64, int64) (b
 		}
 		var journal hostDeleteStageJournal
 		if err := json.Unmarshal(raw, &journal); err != nil {
-			errs = append(errs, fmt.Errorf("读取流量暂存日志 %s: %w", stageDir, err))
+			errs = append(errs, fmt.Errorf("ler journal temporário de tráfego %s: %w", stageDir, err))
 			continue
 		}
 		if journal.Version != 1 {
-			errs = append(errs, fmt.Errorf("流量暂存日志 %s 的版本 %d 不受支持", stageDir, journal.Version))
+			errs = append(errs, fmt.Errorf("versão %d não suportada no journal temporário de tráfego %s", journal.Version, stageDir))
 			continue
 		}
 		moves := make([]stagedTrafficPath, 0, len(journal.Moves))
 		for _, move := range journal.Moves {
 			if !pathWithin(t.dir, move.Source) || !pathWithin(stageDir, move.Staged) {
-				errs = append(errs, fmt.Errorf("流量暂存日志包含越界路径: %s", stageDir))
+				errs = append(errs, fmt.Errorf("journal temporário de tráfego contém caminho fora do escopo: %s", stageDir))
 				moves = nil
 				break
 			}
@@ -2008,7 +2008,7 @@ func (t *Traffic) RecoverHostDeleteStages(archiveCommitted func(int64, int64) (b
 		committed := false
 		if journal.ArchiveID > 0 {
 			if archiveCommitted == nil {
-				errs = append(errs, fmt.Errorf("流量归档 %d 无状态解析器", journal.ArchiveID))
+				errs = append(errs, fmt.Errorf("arquivo de tráfego %d sem resolvedor de estado", journal.ArchiveID))
 				continue
 			}
 			committed, err = archiveCommitted(journal.ArchiveID, journal.TaskID)
@@ -2103,7 +2103,7 @@ func (s *HostDeleteStage) rollbackLocked() error {
 	var errs []error
 	if s.tx != nil {
 		if err := s.tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			errs = append(errs, fmt.Errorf("回滚流量索引: %w", err))
+			errs = append(errs, fmt.Errorf("reverter índice de tráfego: %w", err))
 		}
 	}
 	if err := restoreTrees(s.stageDir, s.moves); err != nil {
@@ -2126,7 +2126,7 @@ func (s *HostDeleteStage) Commit() error {
 		restoreErr := restoreTrees(s.stageDir, s.moves)
 		s.done = true
 		s.traffic.wmu.Unlock()
-		return errors.Join(fmt.Errorf("提交流量索引删除: %w", err), restoreErr)
+		return errors.Join(fmt.Errorf("confirmar exclusão no índice de tráfego: %w", err), restoreErr)
 	}
 	// Unlinking the staged trees is what used to hold the write lock for hours;
 	// it now runs in the background, while collection below only needs them to be
@@ -2135,7 +2135,7 @@ func (s *HostDeleteStage) Commit() error {
 	s.traffic.reclaim()
 	var errs []error
 	if err := s.traffic.gcBlobs(); err != nil {
-		errs = append(errs, fmt.Errorf("回收流量 blob: %w", err))
+		errs = append(errs, fmt.Errorf("coletar blobs órfãos de tráfego: %w", err))
 	}
 	s.done = true
 	s.traffic.wmu.Unlock()
@@ -2184,7 +2184,7 @@ func (t *Traffic) reclaim() {
 		ctx := context.Background()
 		conn, err := t.db.Conn(ctx)
 		if err != nil {
-			log.Printf("[traffic] 回收索引空间失败（获取连接）：%v", err)
+			log.Printf("[traffic] falha ao recuperar espaço do índice (obter conexão): %v", err)
 			return
 		}
 		defer conn.Close()
@@ -2195,7 +2195,7 @@ func (t *Traffic) reclaim() {
 			progressed, err := t.reclaimChunk(ctx, conn, &merges)
 			t.wmu.Unlock()
 			if err != nil {
-				log.Printf("[traffic] 回收索引空间失败：%v", err)
+				log.Printf("[traffic] falha ao recuperar espaço do índice: %v", err)
 				return
 			}
 			if !progressed {
@@ -2205,11 +2205,11 @@ func (t *Traffic) reclaim() {
 				return // shutdown must not wait out the remaining budget
 			}
 			if step+1 >= reclaimMaxSteps {
-				log.Printf("[traffic] 索引空间回收未做完（已用满 %d 步上限），下次删除时继续", reclaimMaxSteps)
+				log.Printf("[traffic] recuperação de espaço do índice incompleta (limite de %d etapas atingido); continuará na próxima exclusão", reclaimMaxSteps)
 				return
 			}
 			if time.Now().After(deadline) {
-				log.Printf("[traffic] 索引空间回收未做完（已用满 %s 预算），下次删除时继续", reclaimBudget)
+				log.Printf("[traffic] recuperação de espaço do índice incompleta (orçamento de %s atingido); continuará na próxima exclusão", reclaimBudget)
 				return
 			}
 		}
@@ -2219,7 +2219,7 @@ func (t *Traffic) reclaim() {
 		t.wmu.Lock()
 		defer t.wmu.Unlock()
 		if _, err := conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-			log.Printf("[traffic] 截断 WAL 失败：%v", err)
+			log.Printf("[traffic] falha ao truncar WAL: %v", err)
 		}
 	})
 }
@@ -2232,7 +2232,7 @@ func (t *Traffic) reclaimChunk(ctx context.Context, conn *sql.Conn, merges *int)
 	if t.fts && *merges > 0 {
 		// A negative rank is fts5's page budget for one incremental merge.
 		if _, err := conn.ExecContext(ctx, `INSERT INTO ex_fts(ex_fts, rank) VALUES('merge', ?)`, -reclaimMergePages); err != nil {
-			return false, fmt.Errorf("合并全文索引: %w", err)
+			return false, fmt.Errorf("mesclar índice de texto completo: %w", err)
 		}
 		*merges--
 		progressed = true
@@ -2252,7 +2252,7 @@ func (t *Traffic) reclaimChunk(ctx context.Context, conn *sql.Conn, merges *int)
 	}
 	// The budget is a constant and PRAGMA arguments cannot be bound as parameters.
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, reclaimChunkPages)); err != nil {
-		return false, fmt.Errorf("回收索引空闲页: %w", err)
+		return false, fmt.Errorf("recuperar páginas livres do índice: %w", err)
 	}
 	if err := conn.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&after); err != nil {
 		return false, err
@@ -2404,9 +2404,9 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 		cond, arg, ok := t.ftsFilter(b)
 		if !ok {
 			if !t.fts {
-				return nil, fmt.Errorf("当前实例未启用全文索引，无法按正文搜索")
+				return nil, fmt.Errorf("índice de texto completo não habilitado nesta instância; não é possível buscar no corpo")
 			}
-			return nil, fmt.Errorf("正文搜索关键词至少需要 %d 个字符（当前 %d 个）", minTrigram, utf8.RuneCountInString(b))
+			return nil, fmt.Errorf("a palavra-chave de busca no corpo precisa ter ao menos %d caracteres (informados: %d)", minTrigram, utf8.RuneCountInString(b))
 		}
 		q += ` AND ` + cond
 		args = append(args, arg)
@@ -2436,12 +2436,12 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 func normalizeSearchHost(raw string) (host, port string, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", errors.New("host 为必填参数")
+		return "", "", errors.New("o parâmetro host é obrigatório")
 	}
 	if strings.Contains(raw, "://") {
 		u, parseErr := url.Parse(raw)
 		if parseErr != nil || u.Host == "" {
-			return "", "", fmt.Errorf("无法解析 host：%q", raw)
+			return "", "", fmt.Errorf("não foi possível interpretar host: %q", raw)
 		}
 		host, port = u.Hostname(), u.Port()
 	} else if h, p, splitErr := net.SplitHostPort(raw); splitErr == nil {
@@ -2453,12 +2453,12 @@ func normalizeSearchHost(raw string) (host, port string, err error) {
 	}
 	host = strings.Trim(strings.TrimSpace(host), "[]")
 	if host == "" {
-		return "", "", fmt.Errorf("无法解析 host：%q", raw)
+		return "", "", fmt.Errorf("não foi possível interpretar host: %q", raw)
 	}
 	if port != "" {
 		p, parseErr := strconv.Atoi(port)
 		if parseErr != nil || p < 1 || p > 65535 {
-			return "", "", fmt.Errorf("端口无效：%q", port)
+			return "", "", fmt.Errorf("porta inválida: %q", port)
 		}
 		port = strconv.Itoa(p)
 	}
@@ -2479,14 +2479,14 @@ func (t *Traffic) Tools() []actool.CoreTool {
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"protocol":      map[string]any{"type": "string", "description": "协议类型：http（默认，含 HTTPS）、tcp、tls、udp、dns"},
-				"host":          map[string]any{"type": "string", "description": "HTTP 协议下必填（如 '107.172.96.177'、'107.172.96.177:8082' 或完整 URL）；非 HTTP 协议下可选，按目标主机/IP/域名过滤"},
-				"contains":      map[string]any{"type": "string", "description": "URL 子串或非 HTTP 关键词过滤（可选，如 'api' / 'login'）"},
-				"body_contains": map[string]any{"type": "string", "description": "HTTP 正文全文搜索（可选，至少 3 个字符），匹配请求/响应头与正文"},
-				"action":        map[string]any{"type": "string", "description": "非 HTTP 动作过滤（可选）：allow / block / error / passthrough"},
-				"task_id":       map[string]any{"type": "string", "description": "按任务 ID 过滤（可选）"},
-				"limit":         map[string]any{"type": "integer", "description": "每页条数，默认 3，最大 10"},
-				"page":          map[string]any{"type": "integer", "description": "页码，从 0 开始，默认 0（按 ts 倒序分页）"},
+				"protocol":      map[string]any{"type": "string", "description": "Protocolo: http (padrão, inclui HTTPS), tcp, tls, udp ou dns"},
+				"host":          map[string]any{"type": "string", "description": "Obrigatório para HTTP (ex.: '107.172.96.177', '107.172.96.177:8082' ou URL completa); opcional para protocolos não-HTTP, filtra por host/IP/domínio de destino"},
+				"contains":      map[string]any{"type": "string", "description": "Filtro por substring de URL ou palavra-chave não-HTTP (opcional, ex.: 'api' / 'login')"},
+				"body_contains": map[string]any{"type": "string", "description": "Busca em texto completo no corpo HTTP (opcional, mínimo de 3 caracteres), corresponde a cabeçalhos e corpo da requisição/resposta"},
+				"action":        map[string]any{"type": "string", "description": "Filtro de ação para protocolos não-HTTP (opcional): allow / block / error / passthrough"},
+				"task_id":       map[string]any{"type": "string", "description": "Filtrar por ID da tarefa (opcional)"},
+				"limit":         map[string]any{"type": "integer", "description": "Quantidade por página, padrão 3, máximo 10"},
+				"page":          map[string]any{"type": "integer", "description": "Número da página, começando em 0, padrão 0 (paginação decrescente por ts)"},
 			},
 		},
 		ReadOnly:    ro,
@@ -2529,7 +2529,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 					return actool.Errorf(err.Error()), nil
 				}
 				if len(rows) == 0 {
-					return actool.Text("无匹配 DNS 记录。"), nil
+					return actool.Text("Nenhum registro DNS correspondente."), nil
 				}
 				b, _ := json.Marshal(rows)
 				return actool.Text(string(b)), nil
@@ -2548,20 +2548,20 @@ func (t *Traffic) Tools() []actool.CoreTool {
 					return actool.Errorf(err.Error()), nil
 				}
 				if len(rows) == 0 {
-					return actool.Text("无匹配非 HTTP 流量。"), nil
+					return actool.Text("Nenhum registro de tráfego não-HTTP correspondente."), nil
 				}
 				b, _ := json.Marshal(rows)
 				return actool.Text(string(b)), nil
 			default:
 				if strings.TrimSpace(a.Host) == "" {
-					return actool.Errorf("host 为必填参数：请指定裸主机、主机:端口或完整 URL，避免全库扫描。"), nil
+					return actool.Errorf("O parâmetro host é obrigatório: informe um host puro, host:porta ou URL completa para evitar varredura integral da base."), nil
 				}
 				rows, err := t.query(a.Host, a.Contains, a.BodyContains, a.Page, a.Limit)
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
 				if len(rows) == 0 {
-					return actool.Text("无匹配流量。"), nil
+					return actool.Text("Nenhum registro de tráfego correspondente."), nil
 				}
 				type liteRow struct {
 					ID      string `json:"id"`
@@ -2582,10 +2582,10 @@ func (t *Traffic) Tools() []actool.CoreTool {
 
 	get := actool.Build(actool.Spec{
 		Name:        "traffic_get",
-		Description: "按 id 取一条已抓流量的请求/响应原文（过大会截断）。id 与流量页面展示的流量 ID、traffic_search 返回的 id 相同，须完整保留，不是列表行号。已知 ID 时直接读取，无需重新搜索或请求目标。",
+		Description: "Obtém a requisição e resposta brutas de um registro de tráfego capturado pelo id (truncado se muito grande). O id é o mesmo ID de tráfego exibido na página de Tráfego e retornado por traffic_search; deve ser mantido integralmente e não corresponde ao número da linha. Quando o ID já for conhecido, leia diretamente sem pesquisar nem consultar o alvo novamente.",
 		Schema: map[string]any{
 			"type":       "object",
-			"properties": map[string]any{"id": map[string]any{"type": "string", "description": "流量页面或 traffic_search 返回的完整流量 ID（不是列表行号）"}},
+			"properties": map[string]any{"id": map[string]any{"type": "string", "description": "ID completo do tráfego exibido na página de Tráfego ou retornado por traffic_search (não é o número da linha)"}},
 			"required":   []any{"id"},
 		},
 		ReadOnly:    ro,
@@ -2603,13 +2603,13 @@ func (t *Traffic) Tools() []actool.CoreTool {
 
 	blob := actool.Build(actool.Spec{
 		Name:        "traffic_blob",
-		Description: "分段读取超大请求/响应体的原文。traffic_get 里显示为 '…[truncated] @blob sha256:<hash>' 的部分即存放于此，把该 hash 传进来即可取完整内容。单次最多返回 8KB，用 offset 继续往后读（返回结果会给出总长度）。适合翻阅备份文件、源码泄露、大 JSON 导出等超过内联阈值的响应。",
+		Description: "Lê em trechos o conteúdo bruto de corpos de requisição/resposta muito grandes. Partes exibidas no traffic_get como '…[truncated] @blob sha256:<hash>' ficam armazenadas aqui; passe esse hash para recuperar o conteúdo completo. Retorna até 8 KB por chamada; use offset para continuar avançando (o retorno informa o tamanho total). Ideal para inspecionar arquivos de backup, vazamentos de código-fonte ou exportações JSON grandes que excedem o limite inline.",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"hash":   map[string]any{"type": "string", "description": "traffic_get 中 @blob sha256: 后面的 64 位十六进制值"},
-				"offset": map[string]any{"type": "integer", "description": "起始字节偏移，默认 0"},
-				"length": map[string]any{"type": "integer", "description": "本次读取字节数，默认且最大 8192"},
+				"hash":   map[string]any{"type": "string", "description": "Valor hexadecimal de 64 caracteres após @blob sha256: retornado por traffic_get"},
+				"offset": map[string]any{"type": "integer", "description": "Deslocamento inicial em bytes, padrão 0"},
+				"length": map[string]any{"type": "integer", "description": "Quantidade de bytes a ler nesta chamada, padrão e máximo 8192"},
 			},
 			"required": []any{"hash"},
 		},
@@ -2630,11 +2630,11 @@ func (t *Traffic) Tools() []actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if len(data) == 0 {
-				return actool.Text(fmt.Sprintf("偏移 %d 已超出内容长度（总长 %d 字节）。", a.Offset, total)), nil
+				return actool.Text(fmt.Sprintf("O deslocamento %d excede o tamanho do conteúdo (total de %d bytes).", a.Offset, total)), nil
 			}
-			head := fmt.Sprintf("[offset=%d 本次=%d 总长=%d]\n", a.Offset, len(data), total)
+			head := fmt.Sprintf("[offset=%d lido=%d total=%d]\n", a.Offset, len(data), total)
 			if isBinaryBody("", data) {
-				return actool.Text(head + "二进制内容，以十六进制展示前 512 字节：\n" + hex.EncodeToString(clipBytes(data, 512))), nil
+				return actool.Text(head + "Conteúdo binário; exibindo os primeiros 512 bytes em hexadecimal:\n" + hex.EncodeToString(clipBytes(data, 512))), nil
 			}
 			return actool.Text(head + truncateUTF8(data, len(data))), nil
 		},
@@ -2652,5 +2652,5 @@ func clip(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + fmt.Sprintf("\n... [截断，共 %d 字节；完整在流量文件树] ...", len(s))
+	return s[:max] + fmt.Sprintf("\n... [truncado, total de %d bytes; conteúdo completo na árvore de arquivos de tráfego] ...", len(s))
 }

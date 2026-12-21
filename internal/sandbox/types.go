@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -112,9 +111,12 @@ func ConfigFromEnv(dataDir, caCertPath string) Config {
 	if dockerHost == "" {
 		dockerHost = "unix:///var/run/docker.sock"
 	}
+	dataDir = absClean(dataDir)
 	hostDataDir := strings.TrimSpace(os.Getenv("ARTEX_HOST_DATA_DIR"))
 	if hostDataDir == "" {
 		hostDataDir = dataDir
+	} else {
+		hostDataDir = absClean(hostDataDir)
 	}
 	image := strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_IMAGE"))
 	if image == "" {
@@ -130,7 +132,7 @@ func ConfigFromEnv(dataDir, caCertPath string) Config {
 	}
 	instanceID := strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_INSTANCE"))
 	if instanceID == "" {
-		sum := sha256.Sum256([]byte(filepath.Clean(hostDataDir)))
+		sum := sha256.Sum256([]byte(hostDataDir))
 		instanceID = hex.EncodeToString(sum[:4])
 	}
 	return Config{
@@ -140,8 +142,8 @@ func ConfigFromEnv(dataDir, caCertPath string) Config {
 		Image:              image,
 		Network:            network,
 		Runtime:            strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_RUNTIME")),
-		DataDir:            filepath.Clean(dataDir),
-		HostDataDir:        filepath.Clean(hostDataDir),
+		DataDir:            dataDir,
+		HostDataDir:        hostDataDir,
 		ProxyURL:           strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_PROXY_URL")),
 		CACertPath:         strings.TrimSpace(caCertPath),
 		TransparentGateway: envBool("ARTEX_SANDBOX_TRANSPARENT", true),

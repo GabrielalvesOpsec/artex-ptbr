@@ -85,7 +85,7 @@ func TestClientRejectsUnsafeRedirect(t *testing.T) {
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}
-	if err == nil || !strings.Contains(err.Error(), "拒绝非 GitHub") {
+	if err == nil || !strings.Contains(err.Error(), "domínio fora do GitHub bloqueado") {
 		t.Fatalf("unsafe redirect accepted: %v", err)
 	}
 }

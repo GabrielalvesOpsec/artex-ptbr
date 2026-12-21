@@ -57,7 +57,30 @@ func (e *Engine) beginTaskOperation(taskID string) bool {
 	return true
 }
 
-func (e *Engine) decInflight(taskID string) { atomic.AddInt64(e.inflightCounter(taskID), -1) }
+func (e *Engine) inflightSignal() <-chan struct{} {
+	e.inflightNotifyMu.Lock()
+	if e.inflightNotifyCh == nil {
+		e.inflightNotifyCh = make(chan struct{})
+	}
+	ch := e.inflightNotifyCh
+	e.inflightNotifyMu.Unlock()
+	return ch
+}
+
+func (e *Engine) notifyInflightChanged() {
+	e.inflightNotifyMu.Lock()
+	if e.inflightNotifyCh != nil {
+		close(e.inflightNotifyCh)
+		e.inflightNotifyCh = nil
+	}
+	e.inflightNotifyMu.Unlock()
+}
+
+func (e *Engine) decInflight(taskID string) {
+	if atomic.AddInt64(e.inflightCounter(taskID), -1) <= 0 {
+		e.notifyInflightChanged()
+	}
+}
 func (e *Engine) inflightCount(taskID string) int64 {
 	return atomic.LoadInt64(e.inflightCounter(taskID))
 }
@@ -102,13 +125,13 @@ func (e *Engine) stampFirstRun(t *Task) {
 	}
 	dl, err := e.m.StampTaskFirstRun(t.ID)
 	if err != nil {
-		log.Printf("[deadline] task %s 盖章 first_run 失败: %v", t.ID, err)
+		log.Printf("[deadline] task %s falha ao registrar first_run: %v", t.ID, err)
 		e.stamped.Delete(t.ID) // 允许下次重试
 		return
 	}
 	if dl > 0 {
 		e.deadline.Store(t.ID, dl)
-		log.Printf("[deadline] task %s 首次运行,截止于 %s", t.ID, time.Unix(dl, 0).Format("2006-01-02 15:04:05"))
+		log.Printf("[deadline] task %s primeira execução, prazo em %s", t.ID, time.Unix(dl, 0).Format("2006-01-02 15:04:05"))
 	}
 }
 
@@ -190,7 +213,7 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 			if remaining <= 0 {
 				stop, err := e.checkNoResultCheckpoint(t)
 				if err != nil {
-					log.Printf("[no-result] task %s 检查失败: %v", t.ID, err)
+					log.Printf("[no-result] task %s falha na verificação: %v", t.ID, err)
 					nap = deadlinePollInterval // DB errors never count as zero findings.
 				} else if stop {
 					e.settleTask(ctx, t, db.StopReasonNoResult)
@@ -235,14 +258,14 @@ func (e *Engine) checkNoResultCheckpoint(t *Task) (bool, error) {
 	})
 	severity := t.NoResultMinSeverity
 	if severity == "" {
-		severity = "不限"
+		severity = "qualquer"
 	} else {
-		severity += "及以上"
+		severity += " ou superior"
 	}
-	summary := fmt.Sprintf("无成果检查通过：达标漏洞 %d/%d（等级%s），任务继续运行，之后不再检查", count, minimum, severity)
+	summary := fmt.Sprintf("Verificação de ausência de resultados aprovada: %d/%d achados qualificados (severidade %s); a tarefa continua em execução e não será verificada novamente", count, minimum, severity)
 	if stop {
 		runtime := taskRunSeconds(state.ActiveRunSeconds, state.RunSegmentStartedAt, checked.Unix(), state.Status, state.Paused, state.Queued) - state.NoResultBaseSeconds
-		summary = fmt.Sprintf("无成果止损：已运行 %s，达标漏洞 %d/%d（等级%s），任务自动停止", time.Duration(runtime)*time.Second, count, minimum, severity)
+		summary = fmt.Sprintf("Interrupção por ausência de resultados: em execução há %s, %d/%d achados qualificados (severidade %s); tarefa parada automaticamente", time.Duration(runtime)*time.Second, count, minimum, severity)
 	}
 	e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
 	return stop, nil
@@ -253,14 +276,14 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, reason string) {
 	if !e.markSettling(t.ID) {
 		return
 	}
-	log.Printf("[deadline] task %s 进入收尾时序,原因=%s", t.ID, reason)
+	log.Printf("[deadline] task %s entrando na sequência de encerramento, motivo=%s", t.ID, reason)
 
 	// ④ 等在跑 worker/planner drain(在跑 run 因夹逼的 MaxDuration 自行进收尾);
 	// 超过 grace 仍未清空 → 硬 cancel 该任务 exec ctx(settling-aware 分支正确归类)。
 	hardStop := time.Now().Add(settleDrainGrace)
 	for e.inflightCount(t.ID) > 0 {
 		if time.Now().After(hardStop) {
-			log.Printf("[deadline] task %s drain 超时(%s),硬取消在跑 run", t.ID, settleDrainGrace)
+			log.Printf("[deadline] task %s tempo limite de drain excedido (%s), cancelando execuções ativas à força", t.ID, settleDrainGrace)
 			cause := agent.AbortSettleDrainTimeout
 			if reason == db.StopReasonNoResult {
 				cause = agent.AbortNoResultStop
@@ -290,11 +313,11 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, reason string) {
 	won, err := e.m.SetTaskStatusGuardedReason(t.ID, status, reason)
 	switch {
 	case err != nil:
-		log.Printf("[deadline] task %s 落终态失败: %v", t.ID, err)
+		log.Printf("[deadline] task %s falha ao gravar estado final: %v", t.ID, err)
 	case won:
-		log.Printf("[deadline] task %s 收尾完成,终态=%s", t.ID, status)
+		log.Printf("[deadline] task %s encerramento concluído, estado final=%s", t.ID, status)
 	default:
-		log.Printf("[deadline] task %s 收尾时已是终态,保留原状态", t.ID)
+		log.Printf("[deadline] task %s já estava em estado final no encerramento; estado original mantido", t.ID)
 	}
 }
 
@@ -325,20 +348,20 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task, reason strin
 	}
 	defer e.decInflight(t.ID)
 	emit := func(r db.Activity) { e.emitActivity(t, r) }
-	label := "任务超时收尾"
+	label := "Encerramento por timeout da tarefa"
 	if reason == db.StopReasonNoResult {
-		label = "无成果止损收尾"
+		label = "Encerramento por ausência de resultados"
 	}
 	e.emitActivity(t, db.Activity{Worker: "planner", Kind: "round",
-		Summary: fmt.Sprintf("%s·终局判定(第 %d 轮)", label, e.nextPlannerRound(t.ID))})
+		Summary: fmt.Sprintf("%s · Avaliação final (Rodada #%d)", label, e.nextPlannerRound(t.ID))})
 	tTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)
 	met, decision, err := planner.Plan(fctx, tTaskID, e.m.assets, t.Store, t.Goal, t.drainTriggers(), emit)
 	e.EndLLMCall(t.ID)
 	if err != nil {
-		log.Printf("[deadline] task %s 终局规划出错: %v", t.ID, err)
+		log.Printf("[deadline] task %s erro no planejamento final: %v", t.ID, err)
 	} else if met {
-		log.Printf("[deadline] task %s 终局判定目标达成: %s", t.ID, decision)
+		log.Printf("[deadline] task %s avaliação final determinou objetivo atingido: %s", t.ID, decision)
 	}
 	return met
 }

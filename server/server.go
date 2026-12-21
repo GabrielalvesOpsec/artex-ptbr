@@ -88,6 +88,10 @@ type Server struct {
 	// cleared alongside chatBusy under chatMu. Aborting a run does NOT touch the P3
 	// trigger queue — the drain goroutine simply proceeds to the next queued fire.
 	chatCancel map[string]context.CancelCauseFunc
+	// quiescentMu/quiescentCh broadcasts task chat completion transitions so
+	// waitTaskQuiescent wakes up immediately without polling.
+	quiescentMu sync.Mutex
+	quiescentCh chan struct{}
 
 	// triggerQ buffers P3 trigger fires PER AGENT. A per-agent "pump" launches runs up
 	// to a concurrency limit derived from the agent's策略: serial → limit 1 (+ optional
@@ -237,8 +241,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			if key == "reporter" && m.pg.GetBool(settingBrowserScreenshot, defaultBrowserScreenshot) {
 				t += `
 
-【报告步骤截图已开启】
-				报告撰写时，针对每个复现步骤中真实出现且仍可访问的 HTTP 页面，使用 browser MCP 的 browser_navigate 和 browser_take_screenshot 截取页面证据。只导航到漏洞证据中出现的目标 URL，不要自行扩大测试范围。将截图保存到当前工作目录下的 findings/screenshots/ 目录，文件名使用 finding-<finding_id>-step-<n>.png；确认文件存在后，在对应步骤中**统一使用工作区相对路径**加入 Markdown 图片：![步骤 <n> 截图](findings/screenshots/finding-<finding_id>-step-<n>.png)。禁止使用绝对路径、workspace://、file://，也不要混用相对路径和绝对路径；报告中所有截图都必须使用这一种格式。截图失败时如实写明，不要用占位图或把截图描述冒充图片。`
+[Capturas de tela dos passos do relatório habilitadas]
+Ao redigir o relatório, para cada página HTTP realmente observada nos passos de reprodução e ainda acessível, use browser_navigate e browser_take_screenshot do browser MCP para capturar a evidência visual da página. Navegue apenas para as URLs alvo presentes nas evidências da vulnerabilidade; não amplie o escopo do teste por conta própria. Salve as capturas no diretório findings/screenshots/ dentro do diretório de trabalho atual usando o padrão de nome finding-<finding_id>-step-<n>.png; após confirmar que o arquivo existe, insira a imagem Markdown no passo correspondente **usando sempre caminho relativo ao workspace**: ![Captura do passo <n>](findings/screenshots/finding-<finding_id>-step-<n>.png). É proibido usar caminhos absolutos, workspace:// ou file://, e não misture caminhos relativos com absolutos; todas as capturas do relatório devem seguir exatamente esse formato. Se a captura falhar, registre o fato com transparência; não use imagens placeholder nem substitua uma imagem por texto descritivo fingindo ser captura.`
 			}
 			return t, true
 		}
@@ -365,7 +369,7 @@ func (s *Server) restoreTaskRuntimes() {
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
 		if n, _ := t.Store.ResetRunningIntents(); n > 0 {
-			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.ID, n)
+			log.Printf("[engine] task %s redefiniu %d intenções residuais em running para open", t.ID, n)
 		}
 		if lifecycle.Paused {
 			s.engine.Pause(t.ID, agent.AbortPausedOnReload)
@@ -530,7 +534,7 @@ func maxTokensResolver(cfg agent.Config) func() int {
 // the running engine as the GLOBAL active pair. Safe to call at runtime (UI configures LLM).
 func (s *Server) applyLLM(cfg agent.Config) error {
 	if cfg.Jev {
-		return fmt.Errorf("Jev System One 仅可用于拦截判定模型，不能作为聊天 provider")
+		return fmt.Errorf("Jev System One só pode ser usado como modelo juiz de interceptação, não como provedor de chat")
 	}
 	var prov llm.Provider
 	// A persisted active profile must use the same cached provider as task chains
@@ -664,13 +668,13 @@ func (s *Server) resolveChatAgent(c *db.Conversation) *agent.ChatAgent {
 func (s *Server) chatUnavailableReason() string {
 	if s.m.pg != nil {
 		if profiles, err := s.m.pg.ListProfiles(); err == nil && len(profiles) == 0 {
-			return "尚未配置 LLM：请到 系统 → LLM 配置 添加一个配置"
+			return "Nenhum LLM configurado ainda: acesse Sistema → Configuração de LLM para adicionar um perfil"
 		}
 		if active, err := s.m.pg.ActiveProfile(); err == nil && active == nil {
-			return "没有已激活的 LLM 配置：请到 系统 → LLM 配置 激活一个，或在本对话为该会话指定一个配置"
+			return "Nenhum perfil de LLM ativo: acesse Sistema → Configuração de LLM para ativar um perfil ou selecione um perfil para esta conversa"
 		}
 	}
-	return "LLM 未就绪，无法对话：请检查 系统 → LLM 配置是否有可用且已激活的配置"
+	return "LLM indisponível para conversa: verifique em Sistema → Configuração de LLM se há um perfil válido e ativo"
 }
 
 // providerForProfile returns a cached provider+cfg for a profile id, so every agent
@@ -1228,10 +1232,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/annual", s.getAnnualReport)
 	mux.HandleFunc("POST /api/reports/annual/seen", s.markAnnualReportSeen)
 
-	// /api/* goes through CORS + JWT; everything else is served by the embedded
-	// frontend (no JWT required; the optional Basic Auth gate wraps both). With the
-	// no-embed build the webui handler just 404s (run `next dev` separately).
-	api := cors(s.requireAuth(mux))
+	// /api/* goes through CORS + CSRF defense-in-depth + JWT; everything else is
+	// served by the embedded frontend (no JWT required; the optional Basic Auth gate
+	// wraps both). With the no-embed build the webui handler just 404s (run `next dev` separately).
+	api := cors(s.protectCSRF(s.requireAuth(mux)))
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
 	root.Handle("/", s.webuiHandler())
@@ -1241,7 +1245,7 @@ func (s *Server) Handler() http.Handler {
 	top := http.NewServeMux()
 	top.HandleFunc(mcpEndpointPath, s.serveMCP)
 	top.Handle("/", s.requireBasicAuth(root))
-	return s.blockSandboxAdminAccess(top)
+	return securityHeaders(s.blockSandboxAdminAccess(top))
 }
 
 // --- handlers ---
@@ -1700,7 +1704,7 @@ func (s *Server) controlIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.engine.beginTaskOperation(t.ID) {
-		writeErr(w, 409, "任务正在删除，无法控制意图")
+		writeErr(w, 409, "a tarefa está sendo excluída; não é possível controlar intenções")
 		return
 	}
 	defer s.engine.decInflight(t.ID)
@@ -1757,7 +1761,7 @@ func (s *Server) rerunIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.engine.beginTaskOperation(t.ID) {
-		writeErr(w, 409, "任务正在删除，无法重跑意图")
+		writeErr(w, 409, "a tarefa está sendo excluída; não é possível reexecutar intenções")
 		return
 	}
 	defer s.engine.decInflight(t.ID)
@@ -1772,7 +1776,7 @@ func (s *Server) rerunIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !reopened {
-		writeErr(w, 409, "该意图不是可重跑状态(仅 blocked/exhausted/stopped 可重跑)")
+		writeErr(w, 409, "esta intenção não está em um estado reexecutável (apenas blocked/exhausted/stopped podem ser reexecutadas)")
 		return
 	}
 	queued, err := s.admitTask(t, "resume")
@@ -1783,7 +1787,7 @@ func (s *Server) rerunIntent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	log.Printf("[task] #%s 意图 #%d 已重开(重跑)", t.ID, iid)
+	log.Printf("[task] #%s intenção #%d reaberta (reexecução)", t.ID, iid)
 	writeJSON(w, 200, map[string]any{"id": t.ID, "reopened": iid, "queued": queued})
 }
 
@@ -1796,7 +1800,7 @@ func (s *Server) rerunBlocked(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.engine.beginTaskOperation(t.ID) {
-		writeErr(w, 409, "任务正在删除，无法重跑意图")
+		writeErr(w, 409, "a tarefa está sendo excluída; não é possível reexecutar intenções")
 		return
 	}
 	defer s.engine.decInflight(t.ID)
@@ -1833,7 +1837,7 @@ func (s *Server) rerunBlocked(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		log.Printf("[task] #%s 批量重开 %d 条 blocked 意图", t.ID, n)
+		log.Printf("[task] #%s reabertas em lote %d intenções em estado blocked", t.ID, n)
 	}
 	writeJSON(w, 200, map[string]any{"id": t.ID, "reopened": n, "queued": queued})
 }
@@ -1951,7 +1955,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if apiKey == "" {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "未提供 API Key"})
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "API Key não informada"})
 			return
 		}
 		if model == "" {
@@ -2006,7 +2010,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		s.cfgMu.Unlock()
 	}
 	if cfg.APIKey == "" {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "未提供 API Key"})
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "API Key não informada"})
 		return
 	}
 	// 重试参数【不】带进连接测试:测试有 30s 硬超时,把配置的重试次数/长间隔叠上去
@@ -2094,7 +2098,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 // MCP spawn_task tool, so both apply identical validation.
 func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateError) {
 	if strings.TrimSpace(req.Description) == "" {
-		req.Description = "未命名任务"
+		req.Description = "Tarefa sem título"
 	}
 	if len(req.LLMProfileIDs) == 0 && req.LLMProfileID != nil {
 		req.LLMProfileIDs = []int64{*req.LLMProfileID}
@@ -2109,29 +2113,29 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 		req.TimeoutSeconds = 0
 	}
 	if len(req.SourceTaskIDs) > db.MaxTaskSourceCount {
-		return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("关联任务最多选择 %d 个", db.MaxTaskSourceCount)}
+		return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("selecione no máximo %d tarefas associadas", db.MaxTaskSourceCount)}
 	}
 	sourceIDs := make([]int64, 0, len(req.SourceTaskIDs))
 	seenSources := map[int64]bool{}
 	for _, raw := range req.SourceTaskIDs {
 		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		if err != nil || id <= 0 || seenSources[id] {
-			return nil, &taskCreateError{Status: 400, Msg: "关联任务 id 无效或重复"}
+			return nil, &taskCreateError{Status: 400, Msg: "ID de tarefa associada inválido ou duplicado"}
 		}
 		if _, ok := s.m.Task(strconv.FormatInt(id, 10)); !ok {
-			return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("关联任务 #%d 不存在", id)}
+			return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("tarefa associada #%d não encontrada", id)}
 		}
 		seenSources[id] = true
 		sourceIDs = append(sourceIDs, id)
 	}
 	companyIDs, err := db.NormalizeTaskCompanyIDs(req.CompanyIDs)
 	if err != nil {
-		return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("关联企业无效：最多选择 %d 个有效企业", db.MaxTaskCompanyCount)}
+		return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("empresas associadas inválidas: selecione no máximo %d empresas válidas", db.MaxTaskCompanyCount)}
 	}
 	req.CompanyIDs = companyIDs
 	interceptRules, err := buildTaskInterceptRules(req.InterceptRules)
 	if err != nil {
-		return nil, &taskCreateError{Status: 400, Msg: "任务级拦截规则无效：" + err.Error()}
+		return nil, &taskCreateError{Status: 400, Msg: "regras de interceptação da tarefa inválidas: " + err.Error()}
 	}
 	var schedule *db.TaskScheduleInput
 	if req.Schedule != nil {
@@ -2155,7 +2159,7 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 			if verr, ok := err.(*proxyRouteValidationError); ok {
 				return nil, &taskCreateError{Status: 400, Msg: verr.msg, Code: verr.code, Params: verr.params}
 			}
-			return nil, &taskCreateError{Status: 400, Msg: "任务代理配置无效：" + err.Error()}
+			return nil, &taskCreateError{Status: 400, Msg: "configuração de proxy da tarefa inválida: " + err.Error()}
 		}
 		if norm.Mode != "inherit" {
 			validatedProxy = &ProxyRouteInput{
@@ -2182,10 +2186,10 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 		return nil, &taskCreateError{Status: 400, Msg: err.Error()}
 	}
 	if req.WorkerCount < 0 {
-		return nil, &taskCreateError{Status: 400, Msg: "Worker 运行数量不能为负数"}
+		return nil, &taskCreateError{Status: 400, Msg: "a quantidade de Workers não pode ser negativa"}
 	}
 	if req.WorkerCount > db.MaxTaskWorkerCount {
-		return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("Worker 运行数量最多 %d", db.MaxTaskWorkerCount)}
+		return nil, &taskCreateError{Status: 400, Msg: fmt.Sprintf("a quantidade máxima de Workers é %d", db.MaxTaskWorkerCount)}
 	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Schedule: schedule,
@@ -2201,10 +2205,10 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
-			return nil, &taskCreateError{Status: 400, Msg: "任务分类不存在或无效"}
+			return nil, &taskCreateError{Status: 400, Msg: "categoria de tarefa inexistente ou inválida"}
 		}
 		if errors.Is(err, db.ErrTaskCompanyIDsInvalid) || errors.Is(err, db.ErrTaskCompanyNotFound) {
-			return nil, &taskCreateError{Status: 400, Msg: "关联企业不存在或无效"}
+			return nil, &taskCreateError{Status: 400, Msg: "empresa associada inexistente ou inválida"}
 		}
 		return nil, &taskCreateError{Status: 500, Msg: err.Error()}
 	}
@@ -2217,10 +2221,10 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 	}
 	if validatedProxy != nil {
 		if _, err := s.setContainerProxyRoute("task", t.ID, *validatedProxy); err != nil {
-			log.Printf("[task] 新建任务 #%s 应用代理路由失败: %v", t.ID, err)
+			log.Printf("[task] falha ao aplicar rota de proxy na nova tarefa #%s: %v", t.ID, err)
 		}
 	}
-	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", t.ID, req.Description, req.Goal)
+	log.Printf("[task] nova tarefa #%s «%s» objetivo: %s", t.ID, req.Description, req.Goal)
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。
 	// launchTask 内部异步,不阻塞 UI —— 目标分解在后台可见地进行。
 	if schedule == nil || schedule.StartImmediately {
@@ -2235,14 +2239,14 @@ func (s *Server) validateTaskProfileIDs(ids []int64) error {
 	seen := map[int64]bool{}
 	for _, id := range ids {
 		if id <= 0 || seen[id] {
-			return fmt.Errorf("LLM 配置 id 无效或重复")
+			return fmt.Errorf("ID de perfil LLM inválido ou duplicado")
 		}
 		seen[id] = true
 		if p, err := s.m.pg.ProfileByID(id); err == nil && p != nil && p.Format == "jev" {
 			return db.ErrJevProfileJudgeOnly
 		}
 		if _, ok := s.loadProfileConfig(id); !ok {
-			return fmt.Errorf("LLM 配置 #%d 不存在或未设置 API Key", id)
+			return fmt.Errorf("perfil LLM #%d não encontrado ou sem API Key configurada", id)
 		}
 	}
 	return nil
@@ -2367,12 +2371,12 @@ func (s *Server) llmHost() string {
 func (s *Server) seed(t *Task, text string) {
 	scheme, host, port, ok := parseTarget(text)
 	if !ok {
-		log.Printf("[seed] task %s: 未能从 %q 解析出目标 host/IP，不创建站点（请手动配置 scope）", t.ID, text)
+		log.Printf("[seed] task %s: não foi possível extrair host/IP alvo de %q; nenhum site criado (configure o escopo manualmente)", t.ID, text)
 		return
 	}
 	// P0-1 guard: never treat the configured LLM gateway as a target.
 	if gw := s.llmHost(); gw != "" && host == gw {
-		log.Printf("[seed] task %s: 目标 %q 是 LLM 网关，拒绝作为渗透目标", t.ID, host)
+		log.Printf("[seed] task %s: o alvo %q é o gateway de LLM; recusado como alvo de pentest", t.ID, host)
 		return
 	}
 
@@ -2391,7 +2395,7 @@ func (s *Server) seed(t *Task, text string) {
 			rootID, _ = as.UpsertRootDomain(db.UpsertRootDomainReq{Domain: host, TaskID: taskID})
 		}
 		if rootID > 0 {
-			_ = as.SetTaskAssetSource(taskID, rootID, "task", "由任务描述或目标初始化", nil)
+			_ = as.SetTaskAssetSource(taskID, rootID, "task", "Inicializado a partir da descrição ou objetivo da tarefa", nil)
 		}
 	}
 	// anchor the seeded assets to this task's begin root as lineage/provenance
@@ -2401,7 +2405,7 @@ func (s *Server) seed(t *Task, text string) {
 			_ = t.Store.Anchor(begin, rootID)
 		}
 	}
-	log.Printf("[seed] task %s: 目标站点 %s", t.ID, u)
+	log.Printf("[seed] task %s: site alvo %s", t.ID, u)
 	// 不在这里 Notify:首轮是否触发统一由 engine.Run 的 HasActiveIntent 决定(种子意图任务
 	// 跳过首轮)。seed 早于 Run 执行,若在此 Notify 会 buffered 到通道、被 plannerLoop 启动时
 	// 消费掉而绕过 Run 的门控 → 种子任务仍误触发首轮。
@@ -2415,8 +2419,8 @@ func (s *Server) seed(t *Task, text string) {
 // marked as such.
 func seedIntentSummary(goal, description string) string {
 	target := seedTargetHint(goal)
-	msg := "起始侦察：先盘点 " + target + " 的攻击面（域名解析、开放端口、HTTP 指纹与技术栈、可见入口），把发现逐条记录为事实，并给出下一步建议。不要试图在这一步完成整个目标。" + "\n" +
-		"任务目标（供参考，不要整体执行）：" + goal + "\n" + "任务描述：" + description
+	msg := "Reconhecimento inicial: mapeie primeiro a superfície de ataque de " + target + " (resolução DNS, portas abertas, fingerprint HTTP e stack tecnológica, pontos de entrada visíveis), registre cada descoberta como fato e sugira os próximos passos. Não tente concluir todo o objetivo nesta etapa." + "\n" +
+		"Objetivo da tarefa (apenas referência; não execute tudo de uma vez): " + goal + "\n" + "Descrição da tarefa: " + description
 	return msg
 }
 
@@ -2434,7 +2438,7 @@ func seedTargetHint(goal string) string {
 			return c
 		}
 	}
-	return "目标"
+	return "o alvo"
 }
 
 // seedFirstIntent writes ONE open intent (summary = 描述+目标) into the task's
@@ -2446,13 +2450,13 @@ func (s *Server) seedFirstIntent(t *Task) {
 	summary := seedIntentSummary(t.Goal, t.Description)
 	id, err := t.Store.AddIntent(map[string]any{"summary": summary}, 8, nil, "seed")
 	if err != nil {
-		log.Printf("[seed] task %s: 下发种子意图失败: %v", t.ID, err)
+		log.Printf("[seed] task %s: falha ao criar intenção inicial: %v", t.ID, err)
 		return
 	}
 	if origin, _ := t.Store.OriginFactID(); origin > 0 {
 		_ = t.Store.Link(origin, db.RelDerivedFrom, id)
 	}
-	log.Printf("[seed] task %s: 已下发种子意图 #%d", t.ID, id)
+	log.Printf("[seed] task %s: intenção inicial #%d criada", t.ID, id)
 }
 
 func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
@@ -2491,7 +2495,7 @@ func (s *Server) taskCoverage(w http.ResponseWriter, r *http.Request) {
 	}
 	as := s.m.Assets()
 	if as == nil {
-		writeErr(w, 503, "asset store 未启用")
+		writeErr(w, 503, "repositório de ativos não habilitado")
 		return
 	}
 	// 资产覆盖度功能关闭 → 短路返回 {enabled:false}，前端据此隐藏覆盖度卡片/进度。
@@ -2519,7 +2523,7 @@ func (s *Server) taskCoverageGraph(w http.ResponseWriter, r *http.Request) {
 	}
 	as := s.m.Assets()
 	if as == nil {
-		writeErr(w, 503, "asset store 未启用")
+		writeErr(w, 503, "repositório de ativos não habilitado")
 		return
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
@@ -2541,7 +2545,7 @@ func (s *Server) taskAssetRefs(w http.ResponseWriter, r *http.Request) {
 	}
 	assetID, _ := strconv.ParseInt(r.URL.Query().Get("asset_id"), 10, 64)
 	if assetID <= 0 {
-		writeErr(w, 400, "需要 asset_id")
+		writeErr(w, 400, "asset_id é obrigatório")
 		return
 	}
 	refs, err := t.Store.AssetRefsWithSources(assetID)
@@ -2575,7 +2579,7 @@ func (s *Server) taskScopeList(w http.ResponseWriter, r *http.Request) {
 	}
 	as := s.m.Assets()
 	if as == nil {
-		writeErr(w, 503, "asset store 未启用")
+		writeErr(w, 503, "repositório de ativos não habilitado")
 		return
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
@@ -2595,7 +2599,7 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	as := s.m.Assets()
 	if as == nil {
-		writeErr(w, 503, "asset store 未启用")
+		writeErr(w, 503, "repositório de ativos não habilitado")
 		return
 	}
 	var body struct {
@@ -2624,7 +2628,7 @@ func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	as := s.m.Assets()
 	if as == nil {
-		writeErr(w, 503, "asset store 未启用")
+		writeErr(w, 503, "repositório de ativos não habilitado")
 		return
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
@@ -3063,7 +3067,7 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	if body.Remark != nil {
 		remark = strings.TrimSpace(*body.Remark)
 		if utf8.RuneCountInString(remark) > db.MaxFindingRemarkRunes {
-			writeErr(w, 400, fmt.Sprintf("备注最多 %d 个字符", db.MaxFindingRemarkRunes))
+			writeErr(w, 400, fmt.Sprintf("a observação deve ter no máximo %d caracteres", db.MaxFindingRemarkRunes))
 			return
 		}
 	}
@@ -3081,7 +3085,7 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !notified && from != *body.Status {
-			log.Printf("[notify] 状态变更事件未登记 finding=%d %s→%s（状态已更新）", id, from, *body.Status)
+			log.Printf("[notify] evento de alteração de status não registrado finding=%d %s→%s (status atualizado)", id, from, *body.Status)
 		}
 	}
 	if body.Severity != nil {
@@ -4284,7 +4288,7 @@ func (s *Server) getTrafficBlob(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", hash+".bin"))
 	if _, err := io.Copy(w, f); err != nil {
-		log.Printf("[traffic] 下载 blob %s 中断：%v", hash, err)
+		log.Printf("[traffic] download do blob %s interrompido: %v", hash, err)
 	}
 }
 
@@ -4388,7 +4392,7 @@ func notifyDigestIntervalMin(pg *db.DB) int {
 func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 	p := detectPython()
 	if p == "" {
-		writeErr(w, 404, "未检测到 python(python3/python 均不在 PATH)")
+		writeErr(w, 404, "python não encontrado (nem python3 nem python estão no PATH)")
 		return
 	}
 	if err := s.m.pg.SetSetting(settingPythonInterp, p); err != nil {
@@ -4502,7 +4506,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 留着尾部斜杠会产出 "//function/..." 这种双斜杠路径。
 		base := trimTrailingSlash(strings.TrimSpace(*req.NotifyBaseURL))
 		if base != "" && !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-			writeErr(w, 400, "回链地址需以 http:// 或 https:// 开头")
+			writeErr(w, 400, "a URL pública de retorno deve começar com http:// ou https://")
 			return
 		}
 		if err := s.m.pg.SetSetting(settingNotifyPublicBaseURL, base); err != nil {
@@ -4513,7 +4517,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if req.NotifyDigestMins != nil {
 		// 下限 1 分钟:更短的周期等于实时推送,那样应该直接把渠道改成 realtime 模式。
 		if *req.NotifyDigestMins < 1 || *req.NotifyDigestMins > 24*60 {
-			writeErr(w, 400, "汇总周期需在 1 到 1440 分钟之间")
+			writeErr(w, 400, "o intervalo de resumo deve estar entre 1 e 1440 minutos")
 			return
 		}
 		if err := s.m.pg.SetSetting(settingNotifyDigestMinutes, strconv.Itoa(*req.NotifyDigestMins)); err != nil {
@@ -4861,7 +4865,7 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(results) == 0 {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "搜索返回 0 条结果（可能被限流或代理不通）", "backend": backend})
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "a busca retornou 0 resultados (pode estar com limite de taxa ou falha de proxy)", "backend": backend})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "count": len(results), "backend": backend})
@@ -4897,7 +4901,7 @@ func (s *Server) newMainSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.engine.IsDeleting(t.ID) {
-		writeErr(w, 409, "任务正在删除，无法新建会话")
+		writeErr(w, 409, "a tarefa está sendo excluída; não é possível criar nova sessão")
 		return
 	}
 	m, err := t.Store.NewMainSession()
@@ -4915,7 +4919,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.engine.IsDeleting(t.ID) {
-		writeErr(w, 409, "任务正在删除，无法发送新消息")
+		writeErr(w, 409, "a tarefa está sendo excluída; não é possível enviar novas mensagens")
 		return
 	}
 	// 注意:任务暂停(paused)不拦截主 Agent 对话。主 Agent 编排会话独立于 planner/
@@ -4939,12 +4943,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	s.chatMu.Lock()
 	if s.engine.IsDeleting(t.ID) {
 		s.chatMu.Unlock()
-		writeErr(w, 409, "任务正在删除，无法发送新消息")
+		writeErr(w, 409, "a tarefa está sendo excluída; não é possível enviar novas mensagens")
 		return
 	}
 	if s.chatBusy[t.ID] {
 		s.chatMu.Unlock()
-		writeErr(w, 409, "主 Agent 正在处理上一条消息，请稍候")
+		writeErr(w, 409, "o agente principal está processando a mensagem anterior; aguarde")
 		return
 	}
 	ctx, cancel := context.WithCancelCause(s.ctx)
@@ -5032,12 +5036,32 @@ func (s *Server) cancelTaskChat(taskID string, cause error) bool {
 	return cancel != nil
 }
 
+func (s *Server) quiescentSignal() <-chan struct{} {
+	s.quiescentMu.Lock()
+	if s.quiescentCh == nil {
+		s.quiescentCh = make(chan struct{})
+	}
+	ch := s.quiescentCh
+	s.quiescentMu.Unlock()
+	return ch
+}
+
+func (s *Server) notifyQuiescent() {
+	s.quiescentMu.Lock()
+	if s.quiescentCh != nil {
+		close(s.quiescentCh)
+		s.quiescentCh = nil
+	}
+	s.quiescentMu.Unlock()
+}
+
 func (s *Server) finishTaskChat(taskID string, cancel context.CancelCauseFunc) {
 	cancel(agent.AbortChatTurnFinished)
 	s.chatMu.Lock()
 	delete(s.chatBusy, taskID)
 	delete(s.chatCancel, taskID)
 	s.chatMu.Unlock()
+	s.notifyQuiescent()
 }
 
 // taskChatStatus reports the authoritative state of the task's main-agent turn.
@@ -5076,14 +5100,26 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 	m := strings.TrimSpace(msg)
 	lower := strings.ToLower(m)
 	switch {
-	case strings.HasPrefix(m, "意图") || strings.HasPrefix(lower, "intent"):
-		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(m, "意图"), "intent"))
+	case strings.HasPrefix(lower, "intenção") || strings.HasPrefix(lower, "intencao") || strings.HasPrefix(lower, "intent") || strings.HasPrefix(m, "意图"):
+		text := m
+		for _, prefix := range []string{"intenção", "intencao", "intent", "意图"} {
+			if strings.HasPrefix(strings.ToLower(text), prefix) {
+				text = strings.TrimSpace(text[len(prefix):])
+				break
+			}
+		}
 		_, _ = t.Store.AddIntent(map[string]any{"summary": text}, 9, nil, "human")
-		return "已注入一条高优先级意图：" + text
-	case strings.HasPrefix(m, "提示") || strings.HasPrefix(lower, "hint"):
-		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(m, "提示"), "hint"))
+		return "Intenção de alta prioridade injetada: " + text
+	case strings.HasPrefix(lower, "dica") || strings.HasPrefix(lower, "hint") || strings.HasPrefix(m, "提示"):
+		text := m
+		for _, prefix := range []string{"dica", "hint", "提示"} {
+			if strings.HasPrefix(strings.ToLower(text), prefix) {
+				text = strings.TrimSpace(text[len(prefix):])
+				break
+			}
+		}
 		_, _ = t.Store.AddNode(db.KindHint, map[string]any{"text": text}, 0, "active", "human", nil)
-		return "已记录提示，规划者下次会读到：" + text
+		return "Dica registrada; o planejador a lerá na próxima rodada: " + text
 	default:
 		assetCounts, _ := s.m.Assets().CountsByType()
 		assets := 0
@@ -5092,7 +5128,7 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 		}
 		fnd, _ := t.Store.ListByKind(db.KindFinding, 1000)
 		fr, _ := t.Store.Frontier(1000)
-		return fmt.Sprintf("（规则模式，未配置 LLM）当前态势：资产 %d，待领意图 %d，确认发现 %d。\n可用指令：以\"意图 ...\"注入意图，\"提示 ...\"给规划者提示。", assets, len(fr), len(fnd))
+		return fmt.Sprintf("(Modo de regras, LLM não configurado) Situação atual: %d ativos, %d intenções pendentes, %d achados confirmados.\nComandos disponíveis: \"intenção ...\" (ou \"intent ...\") para injetar uma intenção, \"dica ...\" (ou \"hint ...\") para orientar o planejador.", assets, len(fr), len(fnd))
 	}
 }
 
@@ -5135,6 +5171,20 @@ func (s *Server) gc(w http.ResponseWriter, r *http.Request) {
 
 // --- utils ---
 
+// securityHeaders sets baseline defensive HTTP response headers on every
+// response served by ARTEX, so single-binary deployments have full header
+// hardening without relying on Nginx or next.config.mjs.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -5152,7 +5202,7 @@ func cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
 		w.Header().Add("Vary", "Origin")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(204)

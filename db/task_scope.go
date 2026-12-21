@@ -149,16 +149,16 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 	}
 	ts := TaskScope{TaskID: taskID, Kind: kind, Source: source, Reason: reason}
 	if taskID <= 0 {
-		return ts, fmt.Errorf("需要 task_id")
+		return ts, fmt.Errorf("task_id é obrigatório")
 	}
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return ts, fmt.Errorf("value 不能为空")
+		return ts, fmt.Errorf("value não pode ficar vazio")
 	}
 	switch kind {
 	case "company":
 		if s.company == nil {
-			return ts, fmt.Errorf("company store 未启用")
+			return ts, fmt.Errorf("repositório de empresas não habilitado")
 		}
 		var comp *Company
 		var err error
@@ -171,7 +171,7 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 			return ts, err
 		}
 		if comp == nil {
-			return ts, fmt.Errorf("company 不存在: %s（先用 list_companies 确认，或建好企业）", value)
+			return ts, fmt.Errorf("empresa não encontrada: %s (confirme com list_companies ou crie a empresa antes)", value)
 		}
 		ts.CompanyID = &comp.ID
 	case "root_domain":
@@ -181,13 +181,13 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 			root = d
 		}
 		if root == "" {
-			return ts, fmt.Errorf("无效根域: %s", value)
+			return ts, fmt.Errorf("domínio raiz inválido: %s", value)
 		}
 		ts.Domain = root
 	case "subdomain":
 		d := DomainKey(stripHostPort(value))
 		if d == "" {
-			return ts, fmt.Errorf("无效子域: %s", value)
+			return ts, fmt.Errorf("subdomínio inválido: %s", value)
 		}
 		ts.Domain = d
 	case "ip", "cidr":
@@ -199,10 +199,10 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 			ts.Kind = "cidr"
 		}
 		if v == "" {
-			return ts, fmt.Errorf("无效 ip/cidr: %s", value)
+			return ts, fmt.Errorf("ip/cidr inválido: %s", value)
 		}
 		if _, _, err := net.ParseCIDR(v); err != nil {
-			return ts, fmt.Errorf("无效 ip/cidr: %s", value)
+			return ts, fmt.Errorf("ip/cidr inválido: %s", value)
 		}
 		ts.Net = v
 	case "icp", "keyword":
@@ -212,7 +212,7 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 		}
 		ts.Value = parsed.Value
 	default:
-		return ts, fmt.Errorf("不支持的 kind: %s（company/root_domain/subdomain/ip/cidr/icp/keyword）", kind)
+		return ts, fmt.Errorf("kind não suportado: %s (company/root_domain/subdomain/ip/cidr/icp/keyword)", kind)
 	}
 	if err := s.upsertTaskScope(ts); err != nil {
 		return ts, err
@@ -438,23 +438,23 @@ func coverageZone(n *CoverageGraphNode) {
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-			n.Zone, n.ZoneReason = "internal", "私有、回环或链路本地地址"
+			n.Zone, n.ZoneReason = "internal", "Endereço privado, loopback ou link-local"
 			return
 		}
 	}
 	switch n.Kind {
 	case "company", "root_domain", "subdomain":
-		n.Zone, n.ZoneReason = "internet", "公网域名或外部入口"
+		n.Zone, n.ZoneReason = "internet", "Domínio público ou ponto de entrada externo"
 	case "service", "app", "endpoint":
 		if host != "" {
-			n.Zone, n.ZoneReason = "boundary", "存在可访问的域名、IP或URL暴露面"
+			n.Zone, n.ZoneReason = "boundary", "Superfície exposta com domínio, IP ou URL acessível"
 		} else {
-			n.Zone, n.ZoneReason = "internal", "未发现公网主机证据，按业务资产处理"
+			n.Zone, n.ZoneReason = "internal", "Sem evidência de host público; classificado como ativo de negócio"
 		}
 	case "ip":
-		n.Zone, n.ZoneReason = "internet", "未识别为私有地址的IP入口"
+		n.Zone, n.ZoneReason = "internet", "Ponto de entrada IP não identificado como endereço privado"
 	default:
-		n.Zone, n.ZoneReason = "internal", "按业务资产默认归类"
+		n.Zone, n.ZoneReason = "internal", "Classificação padrão como ativo de negócio"
 	}
 }
 

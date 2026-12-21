@@ -14,16 +14,16 @@ func TestFindingCaseReviewTaskMessagePolicy(t *testing.T) {
 	message := fmt.Sprintf(findingCaseReviewTaskMessage, `[101,102,103]`)
 	for _, want := range []string{
 		"finding_ids=[101,102,103]",
-		"由 AI 直接判断是否属于同一实际根因",
-		"相同端点/路由、处理器或后端组件、参数或缺失检查",
-		"直接调用 merge_finding_records 完成归并",
-		"不再提交待人工确认的建议",
-		"保持 independent",
-		"尽力更新统一报告",
-		"统一报告暂缺或待更新不阻塞 complete_finding_case_review",
-		"不归并本次范围外记录",
-		"不探测目标",
-		"仅 merged 或 independent",
+		"determine diretamente se pertencem à mesma causa raiz real",
+		"mesmo endpoint/rota, handler ou componente de backend, parâmetro ou validação ausente",
+		"chame merge_finding_records diretamente para concluir a consolidação",
+		"sem enviar sugestões aguardando aprovação manual",
+		"mantenha como independent",
+		"atualize o relatório unificado sempre que possível",
+		"não bloqueia complete_finding_case_review",
+		"não consolide registros fora do escopo atual",
+		"não faça sondagens no alvo",
+		"apenas merged ou independent",
 	} {
 		if !strings.Contains(message, want) {
 			t.Errorf("task message missing policy: %s", want)

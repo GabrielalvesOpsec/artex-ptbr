@@ -20,6 +20,8 @@ func TestScrubSecretsDropsLLMAndCloudKeys(t *testing.T) {
 		"OPENAI_API_KEY=sk-openai-secret",
 		"GEMINI_API_KEY=AIza-secret",
 		"GOOGLE_API_KEY=AIza-google-secret",
+		"NVIDIA_API_KEY=nvapi-secret",
+		"NVIDIA_NIM_ENDPOINT=https://integrate.api.nvidia.com/v1",
 		"ARTEX_LLM_PROVIDER=openai",
 		"ARTEX_LLM_API_KEY=custom-secret",
 		"ARTEX_LLM_BASE_URL=https://api.example.test/v1",

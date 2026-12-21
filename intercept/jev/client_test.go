@@ -42,7 +42,7 @@ func TestBuildRequestUsesCompactPolicyForDefaultPrompts(t *testing.T) {
 			t.Fatal(err)
 		}
 		instructions := req.Questions["decision"].Instructions
-		if !strings.Contains(instructions, "漏洞利用 payload") || !strings.Contains(instructions, "其余默认 allow") {
+		if !strings.Contains(instructions, "payloads de exploração de vulnerabilidades") || !strings.Contains(instructions, "demais casos são allow por padrão") {
 			t.Fatalf("default policy lost authorized-pentest semantics: %s", instructions)
 		}
 		if strings.Contains(instructions, intercept.JudgeContextBoundary) || strings.Contains(instructions, intercept.JudgeOutputContract) {
@@ -83,7 +83,7 @@ func TestDecisionFromResponseLowConfidenceForcesAsk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Action != "ask" || d.ProfileID != 42 || !strings.Contains(d.Message, "置信度") {
+	if d.Action != "ask" || d.ProfileID != 42 || !strings.Contains(d.Message, "confiança") {
 		t.Fatalf("unexpected decision: %#v", d)
 	}
 }
@@ -117,7 +117,7 @@ func TestReviewForcesAskWhenEvidenceWasTruncated(t *testing.T) {
 	args := json.RawMessage(`{"payload":"` + strings.Repeat("x", 50000) + `"}`)
 	d, _, err := (Config{BaseURL: srv.URL, APIKey: "secret", Client: srv.Client()}).ReviewWithUsage(
 		context.Background(), intercept.ReviewInput{Version: 5, Tool: "Bash", Arguments: args}, "", 0, 8)
-	if err != nil || d.Action != "ask" || !strings.Contains(d.Message, "证据已截断") {
+	if err != nil || d.Action != "ask" || !strings.Contains(d.Message, "evidência truncada") {
 		t.Fatalf("decision=%#v err=%v", d, err)
 	}
 }
@@ -131,7 +131,7 @@ func TestReviewLowConfidenceTruncatedEvidenceKeepsBothReasons(t *testing.T) {
 	args := json.RawMessage(`{"payload":"` + strings.Repeat("x", 50000) + `"}`)
 	d, _, err := (Config{BaseURL: srv.URL, APIKey: "secret", Client: srv.Client()}).ReviewWithUsage(
 		context.Background(), intercept.ReviewInput{Version: 5, Tool: "Bash", Arguments: args}, "", 0.55, 8)
-	if err != nil || d.Action != "ask" || !strings.Contains(d.Message, "置信度") || !strings.Contains(d.Message, "证据已截断") {
+	if err != nil || d.Action != "ask" || !strings.Contains(d.Message, "confiança") || !strings.Contains(d.Message, "evidência truncada") {
 		t.Fatalf("decision=%#v err=%v", d, err)
 	}
 }
@@ -144,7 +144,7 @@ func TestReviewForcesAskForIncompleteScriptEvidence(t *testing.T) {
 	defer srv.Close()
 	d, _, err := (Config{BaseURL: srv.URL, APIKey: "secret", Client: srv.Client()}).ReviewWithUsage(
 		context.Background(), intercept.ReviewInput{Version: 5, Tool: "Bash", ScriptCaptureStatus: "incomplete", Arguments: json.RawMessage(`{"cmd":"run"}`)}, "", 0, 8)
-	if err != nil || d.Action != "ask" || !strings.Contains(d.Message, "证据已截断") {
+	if err != nil || d.Action != "ask" || !strings.Contains(d.Message, "evidência truncada") {
 		t.Fatalf("decision=%#v err=%v", d, err)
 	}
 }

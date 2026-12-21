@@ -71,19 +71,19 @@ func NormalizeEgressRule(r *EgressBlacklistRule) error {
 	r.Pattern = strings.TrimSpace(r.Pattern)
 	r.Note = strings.TrimSpace(r.Note)
 	if r.Port < 0 || r.Port > 65535 {
-		return fmt.Errorf("端口必须在 0 到 65535 之间")
+		return fmt.Errorf("a porta deve estar entre 0 e 65535")
 	}
 	if r.Pattern == "" {
-		return fmt.Errorf("规则匹配内容不能为空")
+		return fmt.Errorf("o padrão da regra não pode ficar vazio")
 	}
 	switch r.Kind {
 	case "domain":
 		h := normalizeDomainPattern(r.Pattern)
 		if h == "" || strings.ContainsAny(h, " /\\*?@") {
-			return fmt.Errorf("无效的精确域名：%q", r.Pattern)
+			return fmt.Errorf("domínio exato inválido: %q", r.Pattern)
 		}
 		if net.ParseIP(h) != nil {
-			return fmt.Errorf("IP 地址请使用 ip 类型规则：%q", r.Pattern)
+			return fmt.Errorf("para endereços IP use uma regra do tipo ip: %q", r.Pattern)
 		}
 		r.Pattern = h
 	case "suffix":
@@ -92,23 +92,23 @@ func NormalizeEgressRule(r *EgressBlacklistRule) error {
 		raw = strings.TrimPrefix(raw, ".")
 		raw = strings.TrimSuffix(raw, ".")
 		if raw == "" || strings.ContainsAny(raw, " /\\*?@") {
-			return fmt.Errorf("无效的域名后缀/泛域名：%q", r.Pattern)
+			return fmt.Errorf("sufixo de domínio ou wildcard inválido: %q", r.Pattern)
 		}
 		r.Pattern = "*." + raw
 	case "ip":
 		ip := net.ParseIP(strings.Trim(r.Pattern, "[]"))
 		if ip == nil {
-			return fmt.Errorf("无效的 IP 地址：%q", r.Pattern)
+			return fmt.Errorf("endereço IP inválido: %q", r.Pattern)
 		}
 		r.Pattern = normalizeIP(ip).String()
 	case "cidr":
 		_, ipnet, err := net.ParseCIDR(r.Pattern)
 		if err != nil {
-			return fmt.Errorf("无效的 CIDR 网段：%q", r.Pattern)
+			return fmt.Errorf("bloco CIDR inválido: %q", r.Pattern)
 		}
 		r.Pattern = ipnet.String()
 	default:
-		return fmt.Errorf("不支持的规则类型 %q（支持 domain / suffix / ip / cidr）", r.Kind)
+		return fmt.Errorf("tipo de regra %q não suportado (use domain / suffix / ip / cidr)", r.Kind)
 	}
 	return nil
 }

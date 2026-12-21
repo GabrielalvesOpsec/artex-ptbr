@@ -24,28 +24,28 @@ func (s *Server) taskAssetMapping(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if agentInfo, err := s.m.pg.GetAgentByKey("asset_mapper"); err != nil || agentInfo == nil || !agentInfo.Enabled {
-		writeErr(w, http.StatusServiceUnavailable, "网络拓扑梳理 Agent 未启用")
+		writeErr(w, http.StatusServiceUnavailable, "o agente de mapeamento de topologia de rede não está habilitado")
 		return
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
-	message := fmt.Sprintf(`请重新梳理任务 #%d 的网络拓扑，并在同一次会话中输出两份相互独立的结果。
+	message := fmt.Sprintf(`Reorganize a topologia de rede da tarefa #%d e entregue, nesta mesma sessão, dois resultados independentes entre si.
 
-三层区域是本任务拓扑的硬约束，不是可忽略的排版：
-- internet（互联网区）：公网根域、子域名、公共 IP 和外部入口。
-- boundary（边界区）：对外暴露的服务、网关、Web 应用或端点；只有存在公开主机/URL证据时才归入此层。
-- internal（内网区）：私有 IP、回环/链路本地地址及其承载的业务应用、端点和数据库。
-节点摘要中的 zone/zone_reason 是后端根据真实地址和资产证据计算的权威归类；不得仅按 kind 改写区域。没有 zone 或证据不足时必须标记“待确认”，不能臆造跨区连接。
+As três zonas são uma restrição rígida da topologia desta tarefa, e não uma formatação opcional:
+- internet (zona Internet): domínios raiz públicos, subdomínios, IPs públicos e pontos de entrada externos.
+- boundary (zona de Borda): serviços expostos externamente, gateways, aplicações Web ou endpoints; classifique nesta camada apenas quando houver evidência de host/URL público.
+- internal (zona Interna): IPs privados, endereços loopback/link-local e as aplicações de negócio, endpoints e bancos de dados hospedados neles.
+Os campos zone/zone_reason no resumo de nós representam a classificação oficial calculada pelo backend a partir dos endereços reais e das evidências dos ativos; não reclassifique a zona apenas pelo campo kind. Quando não houver zone ou as evidências forem insuficientes, marque obrigatoriamente como "pendente de verificação" e não invente conexões entre zonas.
 
-输出必须严格使用下面两个一级标题，不能合并成一份：
-## 资产关系结果
-- 只根据当前任务及其直接关联任务的真实资产数据，保留资产库中的层级和归属关系。
-- 这部分是资产关系图的说明，不要声称本次 Agent 改写了资产关系，也不要补充摘要中没有的资产。
+A saída deve usar rigorosamente os dois títulos de nível 2 abaixo, sem fundir as seções:
+## Resultado de Relacionamento de Ativos
+- Use apenas dados reais de ativos da tarefa atual e de suas tarefas diretamente associadas, preservando a hierarquia e a atribuição do inventário de ativos.
+- Esta seção descreve o grafo de relacionamento de ativos; não afirme que este agente alterou relacionamentos no inventário nem adicione ativos ausentes do resumo.
 
-## 网络拓扑结果
-- 只整理互联网入口、边界服务、内网业务三层网络关系，并说明每个节点所属区域。
-- 只展示有真实资产证据的连接；数据库节点标注可识别的数据库类型。
+## Resultado de Topologia de Rede
+- Organize apenas as relações de rede em três camadas (entrada na Internet, serviços de borda e serviços internos de negócio), informando a zona de cada nó.
+- Apresente apenas conexões sustentadas por evidências reais de ativos; nos nós de banco de dados, informe o tipo de banco identificável.
 
-两份结果都只能使用当前任务及其直接关联任务的真实资产数据；不要探测目标、不要修改资产库，也不要把没有证据的连接描述成已验证通路。`, taskID)
+Ambos os resultados devem usar exclusivamente dados reais de ativos da tarefa atual e de suas tarefas diretamente associadas; não realize sondagens no alvo, não modifique o inventário de ativos e não descreva conexões sem evidência como rotas verificadas.`, taskID)
 	if as := s.m.Assets(); as != nil {
 		if graph, err := as.BuildCoverageGraph(taskID, t.ExpID); err == nil {
 			type nodeSample struct {
@@ -75,19 +75,19 @@ func (s *Server) taskAssetMapping(w http.ResponseWriter, r *http.Request) {
 				"counts_by_kind": counts, "node_sample": sample, "edge_sample": edges,
 				"truncated": len(graph.Nodes) > len(sample) || truncatedEdges,
 			})
-			message += "\n\n页面刚读取的任务资产图真实摘要如下；只依据摘要和任务范围解释，避免把全局资产误当成本任务资产。未列出的节点不要逐一补写：\n" + string(snapshot)
+			message += "\n\nResumo real do grafo de ativos da tarefa recém-carregado pela página (baseie a explicação apenas neste resumo e no escopo da tarefa para evitar confundir ativos globais com ativos desta tarefa; não liste individualmente nós omitidos):\n" + string(snapshot)
 		}
 	}
-	title := fmt.Sprintf("资产与网络梳理 · 任务 #%d", taskID)
+	title := fmt.Sprintf("Mapeamento de ativos e rede · Tarefa #%d", taskID)
 	conversation, err := s.m.pg.CreateConversation("asset_mapper", title, nil)
 	if err != nil || conversation == nil {
-		writeErr(w, http.StatusInternalServerError, "创建拓扑梳理会话失败")
+		writeErr(w, http.StatusInternalServerError, "falha ao criar sessão de mapeamento de topologia")
 		return
 	}
 	if _, err := s.m.pg.AppendConvActivity(conversation.ID, db.Activity{
 		Worker: "asset_mapper", Kind: "user", Summary: title, Detail: message,
 	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "写入拓扑梳理会话失败")
+		writeErr(w, http.StatusInternalServerError, "falha ao gravar na sessão de mapeamento de topologia")
 		return
 	}
 	busyKey := s.convBusyKey(conversation.ID)
@@ -111,10 +111,11 @@ func (s *Server) taskAssetMappingStatus(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	title := fmt.Sprintf("资产与网络梳理 · 任务 #%s", t.ID)
-	legacyTitle := fmt.Sprintf("资产梳理 · 任务 #%s", t.ID)
+	title := fmt.Sprintf("Mapeamento de ativos e rede · Tarefa #%s", t.ID)
+	legacyTitle1 := fmt.Sprintf("资产与网络梳理 · 任务 #%s", t.ID)
+	legacyTitle2 := fmt.Sprintf("资产梳理 · 任务 #%s", t.ID)
 	for _, conversation := range conversations {
-		if conversation.AgentKey != "asset_mapper" || (conversation.Title != title && conversation.Title != legacyTitle) {
+		if conversation.AgentKey != "asset_mapper" || (conversation.Title != title && conversation.Title != legacyTitle1 && conversation.Title != legacyTitle2) {
 			continue
 		}
 		busyKey := s.convBusyKey(conversation.ID)

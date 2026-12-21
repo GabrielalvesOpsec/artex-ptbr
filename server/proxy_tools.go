@@ -28,7 +28,7 @@ func parseTaskIDArg(raw json.RawMessage) string {
 
 func (s *Server) toolListProxyPool() actool.CoreTool {
 	return roTool("list_proxy_pool",
-		"查看当前全局出口代理、代理池节点列表（含 ID、名称、健康状态、出口 IP）以及所有任务/会话容器的自定义代理路由。",
+		"Consulta o proxy de saída global atual, a lista de nós do pool de proxies (incluindo ID, nome, integridade e IP de saída) e todas as rotas de proxy personalizadas dos contêineres de tarefa/sessão.",
 		objSchema(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			entries, activeID, _ := s.m.ProxyPoolSnapshot()
@@ -71,17 +71,17 @@ func (s *Server) toolListProxyPool() actool.CoreTool {
 
 func (s *Server) toolSetTaskProxy() actool.CoreTool {
 	return wrTool("set_task_proxy",
-		"为指定任务的沙箱容器设置出口代理或代理池（保存并立即对透明网关与抓包代理热生效）。\n"+
-			"- mode=pool：使用代理池自动轮换（跟随当前健康活跃节点）\n"+
-			"- mode=proxy：绑定代理池指定节点（传 proxy_pool_id，支持节点 ID 或名称）或自定义代理（传 proxy_url）\n"+
-			"- mode=direct：强制直连（绕过全局代理/代理池）\n"+
-			"- mode=inherit：恢复继承全局出口代理设置",
+		"Configura o proxy de saída ou o pool de proxies do contêiner sandbox da tarefa especificada (salva e aplica imediatamente ao gateway transparente e ao proxy de captura).\n"+
+			"- mode=pool: usa rotação automática do pool de proxies (acompanha o nó saudável ativo)\n"+
+			"- mode=proxy: vincula um nó específico do pool (informe proxy_pool_id por ID ou nome) ou um proxy personalizado (informe proxy_url)\n"+
+			"- mode=direct: força conexão direta (ignora o proxy global/pool de proxies)\n"+
+			"- mode=inherit: volta a herdar a configuração global de proxy de saída",
 		objSchema(map[string]any{
-			"task_id":       strParam("目标任务 ID（如 \"5\"）"),
-			"mode":          map[string]any{"type": "string", "enum": []string{"inherit", "direct", "pool", "proxy"}, "description": "代理模式：pool=代理池自动轮换，proxy=指定节点或自定义 URL，direct=直连，inherit=继承全局"},
-			"proxy_pool_id": strParam("可选（mode=proxy 时）：代理池节点 ID 或名称，可用 list_proxy_pool 查看"),
-			"proxy_url":     strParam("可选（mode=proxy 且未传 proxy_pool_id 时）：自定义代理 URL，如 socks5://host:1080 或 http://user:pass@host:8080"),
-			"note":          strParam("可选：路由备注"),
+			"task_id":       strParam("ID da tarefa alvo (ex.: \"5\")"),
+			"mode":          map[string]any{"type": "string", "enum": []string{"inherit", "direct", "pool", "proxy"}, "description": "Modo de proxy: pool=rotação automática do pool, proxy=nó específico ou URL personalizada, direct=conexão direta, inherit=herdar global"},
+			"proxy_pool_id": strParam("Opcional (com mode=proxy): ID ou nome do nó do pool de proxies; consulte com list_proxy_pool"),
+			"proxy_url":     strParam("Opcional (com mode=proxy e sem proxy_pool_id): URL de proxy personalizada, ex.: socks5://host:1080 ou http://user:pass@host:8080"),
+			"note":          strParam("Opcional: observação da rota"),
 		}, "task_id", "mode"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -92,22 +92,22 @@ func (s *Server) toolSetTaskProxy() actool.CoreTool {
 				Note        string          `json:"note"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
-				return actool.Errorf("参数无效: " + err.Error()), nil
+				return actool.Errorf("parâmetros inválidos: " + err.Error()), nil
 			}
 			taskID := parseTaskIDArg(a.TaskID)
 			if taskID == "" {
-				return actool.Errorf("task_id 不能为空"), nil
+				return actool.Errorf("task_id não pode ficar vazio"), nil
 			}
 			t, ok := s.m.Task(taskID)
 			if !ok {
-				return actool.Errorf(fmt.Sprintf("任务 #%s 不存在", taskID)), nil
+				return actool.Errorf(fmt.Sprintf("tarefa #%s não encontrada", taskID)), nil
 			}
 			mode := strings.ToLower(strings.TrimSpace(a.Mode))
 			if mode == "" {
 				if strings.TrimSpace(a.ProxyPoolID) != "" || strings.TrimSpace(a.ProxyURL) != "" {
 					mode = "proxy"
 				} else {
-					return actool.Errorf("mode 不能为空"), nil
+					return actool.Errorf("mode não pode ficar vazio"), nil
 				}
 			}
 			route, err := s.setContainerProxyRoute("task", t.ID, ProxyRouteInput{
@@ -117,7 +117,7 @@ func (s *Server) toolSetTaskProxy() actool.CoreTool {
 				Note:        a.Note,
 			})
 			if err != nil {
-				return actool.Errorf("设置任务代理失败: " + err.Error()), nil
+				return actool.Errorf("falha ao configurar proxy da tarefa: " + err.Error()), nil
 			}
 			view, globalDisplay := s.containerProxyRouteView("task", t.ID)
 			return jsonResult(map[string]any{
@@ -144,7 +144,7 @@ func (s *Server) seedProxyToolBindings() {
 	}
 	for _, agentKey := range []string{"auto", "mainagent", "pentest"} {
 		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"list_proxy_pool", "set_task_proxy"}); err != nil {
-			log.Printf("[%s] 代理工具默认绑定失败: %v", agentKey, err)
+			log.Printf("[%s] falha ao vincular ferramentas padrão de proxy: %v", agentKey, err)
 			return
 		}
 	}

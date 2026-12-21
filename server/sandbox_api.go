@@ -352,23 +352,23 @@ func (s *Server) updateSandboxSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ov.MemoryMB != nil && (*ov.MemoryMB < 256 || *ov.MemoryMB > 65536) {
-		writeErr(w, 400, "内存上限必须在 256 到 65536 MiB 之间")
+		writeErr(w, 400, "o limite de memória deve estar entre 256 e 65536 MiB")
 		return
 	}
 	if ov.CPUs != nil && (*ov.CPUs < 0.25 || *ov.CPUs > 64) {
-		writeErr(w, 400, "CPU 上限必须在 0.25 到 64 之间")
+		writeErr(w, 400, "o limite de CPU deve estar entre 0.25 e 64")
 		return
 	}
 	if ov.PidsLimit != nil && (*ov.PidsLimit < 32 || *ov.PidsLimit > 8192) {
-		writeErr(w, 400, "进程数上限必须在 32 到 8192 之间")
+		writeErr(w, 400, "o limite de processos deve estar entre 32 e 8192")
 		return
 	}
 	if ov.ShmSizeMB != nil && (*ov.ShmSizeMB < 64 || *ov.ShmSizeMB > 8192) {
-		writeErr(w, 400, "共享内存上限必须在 64 到 8192 MiB 之间")
+		writeErr(w, 400, "o limite de memória compartilhada deve estar entre 64 e 8192 MiB")
 		return
 	}
 	if ov.SessionIdleMinutes != nil && (*ov.SessionIdleMinutes < 1 || *ov.SessionIdleMinutes > 1440) {
-		writeErr(w, 400, "对话空闲停机时间必须在 1 到 1440 分钟之间")
+		writeErr(w, 400, "o tempo de parada por inatividade da sessão deve estar entre 1 e 1440 minutos")
 		return
 	}
 	if mgr := sandbox.Default(); mgr != nil {
@@ -418,7 +418,7 @@ func (s *Server) pruneSandboxContainers(w http.ResponseWriter, r *http.Request) 
 func (s *Server) getSandboxContainer(w http.ResponseWriter, r *http.Request) {
 	target := sandbox.Target{Scope: sandbox.Scope(r.PathValue("scope")), OwnerID: r.PathValue("id")}
 	if !target.Valid() || (target.Scope != sandbox.ScopeTask && target.Scope != sandbox.ScopeSession) {
-		writeErr(w, 400, "无效的沙箱目标")
+		writeErr(w, 400, "alvo de sandbox inválido")
 		return
 	}
 	mgr := sandbox.Default()
@@ -443,12 +443,12 @@ func (s *Server) getSandboxContainer(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startSandboxContainer(w http.ResponseWriter, r *http.Request) {
 	mgr := sandbox.Default()
 	if mgr == nil || !mgr.Enabled() {
-		writeErr(w, 400, "沙箱容器模式未开启")
+		writeErr(w, 400, "o modo de contêiner sandbox não está habilitado")
 		return
 	}
 	target := sandbox.Target{Scope: sandbox.Scope(r.PathValue("scope")), OwnerID: r.PathValue("id")}
 	if !target.Valid() || (target.Scope != sandbox.ScopeTask && target.Scope != sandbox.ScopeSession) {
-		writeErr(w, 400, "无效的沙箱目标")
+		writeErr(w, 400, "alvo de sandbox inválido")
 		return
 	}
 	mgr.ClearIdleStop(target)
@@ -467,12 +467,12 @@ func (s *Server) startSandboxContainer(w http.ResponseWriter, r *http.Request) {
 func (s *Server) recreateSandboxContainer(w http.ResponseWriter, r *http.Request) {
 	mgr := sandbox.Default()
 	if mgr == nil || !mgr.Enabled() {
-		writeErr(w, 400, "沙箱容器模式未开启")
+		writeErr(w, 400, "o modo de contêiner sandbox não está habilitado")
 		return
 	}
 	target := sandbox.Target{Scope: sandbox.Scope(r.PathValue("scope")), OwnerID: r.PathValue("id")}
 	if !target.Valid() || (target.Scope != sandbox.ScopeTask && target.Scope != sandbox.ScopeSession) {
-		writeErr(w, 400, "无效的沙箱目标")
+		writeErr(w, 400, "alvo de sandbox inválido")
 		return
 	}
 	var req struct {
@@ -483,7 +483,7 @@ func (s *Server) recreateSandboxContainer(w http.ResponseWriter, r *http.Request
 	if target.Scope == sandbox.ScopeTask {
 		if t, ok := s.m.Task(target.OwnerID); ok && s.resolvedTaskStatus(t) == "running" {
 			if !req.PauseTask {
-				writeErr(w, 409, "任务正在运行，请确认同时暂停任务后再重建容器")
+				writeErr(w, 409, "a tarefa está em execução; confirme a pausa da tarefa antes de recriar o contêiner")
 				return
 			}
 			_, _ = s.applyTaskControlWithCause(t, "pause", agent.AbortPausedByUser)
@@ -505,12 +505,12 @@ func (s *Server) recreateSandboxContainer(w http.ResponseWriter, r *http.Request
 func (s *Server) stopSandboxContainer(w http.ResponseWriter, r *http.Request) {
 	mgr := sandbox.Default()
 	if mgr == nil || !mgr.Enabled() {
-		writeErr(w, 400, "沙箱容器模式未开启")
+		writeErr(w, 400, "o modo de contêiner sandbox não está habilitado")
 		return
 	}
 	target := sandbox.Target{Scope: sandbox.Scope(r.PathValue("scope")), OwnerID: r.PathValue("id")}
 	if !target.Valid() {
-		writeErr(w, 400, "无效的沙箱目标")
+		writeErr(w, 400, "alvo de sandbox inválido")
 		return
 	}
 	if target.Scope == sandbox.ScopeTask {
@@ -533,12 +533,12 @@ func (s *Server) stopSandboxContainer(w http.ResponseWriter, r *http.Request) {
 func (s *Server) removeSandboxContainer(w http.ResponseWriter, r *http.Request) {
 	mgr := sandbox.Default()
 	if mgr == nil || !mgr.Enabled() {
-		writeErr(w, 400, "沙箱容器模式未开启")
+		writeErr(w, 400, "o modo de contêiner sandbox não está habilitado")
 		return
 	}
 	target := sandbox.Target{Scope: sandbox.Scope(r.PathValue("scope")), OwnerID: r.PathValue("id")}
 	if !target.Valid() {
-		writeErr(w, 400, "无效的沙箱目标")
+		writeErr(w, 400, "alvo de sandbox inválido")
 		return
 	}
 	if target.Scope == sandbox.ScopeTask {
@@ -589,7 +589,7 @@ func (s *Server) startTaskSandbox(w http.ResponseWriter, r *http.Request) {
 	}
 	mgr := sandbox.Default()
 	if mgr == nil || !mgr.Enabled() {
-		writeErr(w, 400, "沙箱容器模式未开启")
+		writeErr(w, 400, "o modo de contêiner sandbox não está habilitado")
 		return
 	}
 	target := sandbox.Target{Scope: sandbox.ScopeTask, OwnerID: t.ID}
@@ -613,7 +613,7 @@ func (s *Server) stopTaskSandbox(w http.ResponseWriter, r *http.Request) {
 	}
 	mgr := sandbox.Default()
 	if mgr == nil || !mgr.Enabled() {
-		writeErr(w, 400, "沙箱容器模式未开启")
+		writeErr(w, 400, "o modo de contêiner sandbox não está habilitado")
 		return
 	}
 	var req struct {
@@ -624,7 +624,7 @@ func (s *Server) stopTaskSandbox(w http.ResponseWriter, r *http.Request) {
 	status := s.resolvedTaskStatus(t)
 	if status == "running" {
 		if !req.PauseTask {
-			writeErr(w, 409, "任务正在运行，请确认同时暂停任务后再停止容器")
+			writeErr(w, 409, "a tarefa está em execução; confirme a pausa da tarefa antes de parar o contêiner")
 			return
 		}
 		_, _ = s.applyTaskControlWithCause(t, "pause", agent.AbortPausedByUser)
@@ -649,7 +649,7 @@ func (s *Server) recreateTaskSandbox(w http.ResponseWriter, r *http.Request) {
 	}
 	mgr := sandbox.Default()
 	if mgr == nil || !mgr.Enabled() {
-		writeErr(w, 400, "沙箱容器模式未开启")
+		writeErr(w, 400, "o modo de contêiner sandbox não está habilitado")
 		return
 	}
 	var req struct {
@@ -660,7 +660,7 @@ func (s *Server) recreateTaskSandbox(w http.ResponseWriter, r *http.Request) {
 
 	if s.resolvedTaskStatus(t) == "running" {
 		if !req.PauseTask {
-			writeErr(w, 409, "任务正在运行，请确认同时暂停任务后再重建容器")
+			writeErr(w, 409, "a tarefa está em execução; confirme a pausa da tarefa antes de recriar o contêiner")
 			return
 		}
 		_, _ = s.applyTaskControlWithCause(t, "pause", agent.AbortPausedByUser)

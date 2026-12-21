@@ -119,6 +119,7 @@ var controlPlaneSecretEnv = map[string]bool{
 	"AZURE_OPENAI_API_KEY":     true,
 	"DEEPSEEK_API_KEY":         true,
 	"OPENROUTER_API_KEY":       true,
+	"NVIDIA_API_KEY":           true,
 }
 
 var secretEnvPrefixes = []string{
@@ -135,6 +136,7 @@ var secretEnvPrefixes = []string{
 	"GEMINI_",
 	"DEEPSEEK_",
 	"OPENROUTER_",
+	"NVIDIA_",
 }
 
 var secretEnvSuffixes = []string{

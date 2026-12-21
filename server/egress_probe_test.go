@@ -175,7 +175,7 @@ func TestProbeEgressThroughProxy(t *testing.T) {
 	if res.ExitIP != "198.51.100.9" {
 		t.Fatalf("出口 IP = %q，期望代理返回的 198.51.100.9", res.ExitIP)
 	}
-	if res.Via != "http" || res.ViaLabel != "HTTP 代理" {
+	if res.Via != "http" || res.ViaLabel != "Proxy HTTP" {
 		t.Fatalf("via/via_label 不正确：%q / %q", res.Via, res.ViaLabel)
 	}
 }
@@ -297,21 +297,21 @@ func TestEgressWarnings(t *testing.T) {
 		{"W2 ② 没通时不提", egressReport{Capture: false, Configured: "socks5://1.2.3.4:1080", Checks: proxyDown},
 			false, "socks5://1.2.3.4:1080", "", "python urllib"},
 		{"W3 两行 IP 相同", egressReport{Configured: "http://1.2.3.4:8080", Checks: sameIP},
-			false, "", "出口 IP 相同", ""},
+			false, "", "IP de saída direto e via proxy são iguais", ""},
 		{"W3 不误报：IP 不同", egressReport{Configured: "http://1.2.3.4:8080", Checks: okChecks},
-			false, "", "", "出口 IP 相同"},
+			false, "", "", "IP de saída direto e via proxy são iguais"},
 		{"W4 捕获开 + 无代理", egressReport{Capture: true, Configured: ""},
-			false, "", "直连", ""},
+			false, "", "saída continua direta", ""},
 		{"W4 不误报：已保存还有代理", egressReport{Capture: true, Configured: ""},
-			true, "http://1.2.3.4:8080", "", "全局代理为空"},
+			true, "http://1.2.3.4:8080", "", "proxy global está vazio"},
 		{"W1 表单值未保存", egressReport{Capture: false, Configured: "socks5://1.2.3.4:1080"},
-			true, "", "尚未保存", ""},
+			true, "", "ainda não foi salvo", ""},
 		{"W5 回环 127.0.0.1", egressReport{Configured: "http://127.0.0.1:7897"},
-			false, "", "回环地址", ""},
+			false, "", "endereço de loopback", ""},
 		{"W5 回环 localhost", egressReport{Configured: "socks5://localhost:1080"},
-			false, "", "回环地址", ""},
+			false, "", "endereço de loopback", ""},
 		{"W5 不误报：局域网地址", egressReport{Configured: "http://192.168.1.5:8080"},
-			false, "", "", "回环地址"},
+			false, "", "", "endereço de loopback"},
 	}
 
 	for _, c := range cases {
@@ -330,11 +330,11 @@ func TestEgressWarnings(t *testing.T) {
 // TestSchemeLabel 保证界面不会出现"经 http"这种看不懂的片段。
 func TestSchemeLabel(t *testing.T) {
 	cases := map[string]string{
-		"http":    "HTTP 代理",
-		"HTTPS":   "HTTPS 代理", // 大小写不敏感
-		"socks5":  "SOCKS5 代理",
-		"socks5h": "SOCKS5 代理",
-		"socks4":  "SOCKS4 代理", // 未知协议兜底：至少可读
+		"http":    "Proxy HTTP",
+		"HTTPS":   "Proxy HTTPS", // 大小写不敏感
+		"socks5":  "Proxy SOCKS5",
+		"socks5h": "Proxy SOCKS5",
+		"socks4":  "Proxy SOCKS4", // 未知协议兜底：至少可读
 	}
 	for in, want := range cases {
 		if got := schemeLabel(in); got != want {
@@ -444,14 +444,14 @@ func TestValidateProbeURL(t *testing.T) {
 	}
 
 	bad := map[string]string{
-		"ftp://example.com/":             "只支持 http / https",
-		"file:///etc/passwd":             "只支持 http / https",
-		"/relative/path":                 "只支持 http / https",
-		"http:///nohost":                 "缺少主机名",
-		"http://127.0.0.1:8080/":         "拒绝访问本机",
-		"http://localhost:8080/":         "拒绝访问本机",
-		"http://169.254.169.254/latest/": "拒绝访问本机",
-		"http://[::1]:8080/":             "拒绝访问本机",
+		"ftp://example.com/":             "suporta apenas http / https",
+		"file:///etc/passwd":             "suporta apenas http / https",
+		"/relative/path":                 "suporta apenas http / https",
+		"http:///nohost":                 "sem nome de host",
+		"http://127.0.0.1:8080/":         "acesso a endereço local/link-local recusado",
+		"http://localhost:8080/":         "acesso a endereço local/link-local recusado",
+		"http://169.254.169.254/latest/": "acesso a endereço local/link-local recusado",
+		"http://[::1]:8080/":             "acesso a endereço local/link-local recusado",
 	}
 	for raw, want := range bad {
 		_, err := validateProbeURL(raw)
@@ -490,7 +490,7 @@ func TestProbeCheckRedirect(t *testing.T) {
 	redirector := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusFound))
 	defer redirector.Close()
 	_, err := (&http.Client{CheckRedirect: probeCheckRedirect}).Get(redirector.URL)
-	if err == nil || !strings.Contains(err.Error(), "拒绝跨主机重定向") {
+	if err == nil || !strings.Contains(err.Error(), "redirecionamento entre hosts diferentes recusado") {
 		t.Fatalf("httptest 跨主机 302 应失败，得到 %v", err)
 	}
 }
@@ -506,7 +506,7 @@ func TestProbeEgressBlocksLoopback(t *testing.T) {
 	if res.OK {
 		t.Fatalf("连 127.0.0.1 应该失败，实际 %+v", res)
 	}
-	if len(res.Probes) != 1 || !strings.Contains(res.Probes[0].Error, "拒绝访问本机") {
+	if len(res.Probes) != 1 || !strings.Contains(res.Probes[0].Error, "acesso a endereço local/link-local recusado") {
 		t.Fatalf("错误应说明是本机地址被拒，实际 %+v", res.Probes)
 	}
 	if strings.Contains(res.Probes[0].Error, repeaterAllowLocalEnv) {

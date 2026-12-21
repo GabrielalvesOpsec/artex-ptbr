@@ -153,3 +153,178 @@ func TestAuthCookieHardeningAndQueryTokenRejection(t *testing.T) {
 		t.Fatalf("logout cookie not cleared securely: %+v", cleared)
 	}
 }
+
+func TestSecurityHeadersMiddleware(t *testing.T) {
+	s := &Server{jwtKey: []byte("test-only-signing-key-32-characters")}
+	h := s.Handler()
+
+	for _, path := range []string{"/api/health", "/"} {
+		t.Run(path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			for name, want := range map[string]string{
+				"X-Content-Type-Options": "nosniff",
+				"X-Frame-Options":        "DENY",
+				"Referrer-Policy":        "strict-origin-when-cross-origin",
+				"Permissions-Policy":     "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+			} {
+				if got := w.Header().Get(name); got != want {
+					t.Errorf("%s header %s = %q, want %q", path, name, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCSRFProtectionOnCookieAuthenticatedAPI(t *testing.T) {
+	key := []byte("test-only-signing-key-32-characters")
+	tok, err := signJWT(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{jwtKey: key}
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	h := s.protectCSRF(s.requireAuth(okHandler))
+
+	cases := []struct {
+		name         string
+		method       string
+		target       string
+		cookie       bool
+		bearer       bool
+		secFetchSite string
+		origin       string
+		wantCode     int
+	}{
+		{
+			name:         "reject_cross_site_sec_fetch_site_post",
+			method:       http.MethodPost,
+			target:       "https://artex.example/api/tasks",
+			cookie:       true,
+			secFetchSite: "cross-site",
+			origin:       "https://artex.example",
+			wantCode:     http.StatusForbidden,
+		},
+		{
+			name:         "reject_mismatched_origin_put",
+			method:       http.MethodPut,
+			target:       "https://artex.example/api/settings",
+			cookie:       true,
+			secFetchSite: "same-site",
+			origin:       "https://evil.example",
+			wantCode:     http.StatusForbidden,
+		},
+		{
+			name:     "reject_null_origin_delete",
+			method:   http.MethodDelete,
+			target:   "https://artex.example/api/tasks/1",
+			cookie:   true,
+			origin:   "null",
+			wantCode: http.StatusForbidden,
+		},
+		{
+			name:     "reject_cross_port_non_loopback_patch",
+			method:   http.MethodPatch,
+			target:   "https://artex.example:8443/api/tasks/1",
+			cookie:   true,
+			origin:   "https://artex.example:9999",
+			wantCode: http.StatusForbidden,
+		},
+		{
+			name:         "reject_cookie_auth_endpoint_cross_site",
+			method:       http.MethodPost,
+			target:       "https://artex.example/api/auth/logout",
+			cookie:       true,
+			secFetchSite: "cross-site",
+			origin:       "https://evil.example",
+			wantCode:     http.StatusForbidden,
+		},
+		{
+			name:         "allow_same_origin_post",
+			method:       http.MethodPost,
+			target:       "https://artex.example/api/tasks",
+			cookie:       true,
+			secFetchSite: "same-origin",
+			origin:       "https://artex.example",
+			wantCode:     http.StatusOK,
+		},
+		{
+			name:         "allow_local_dev_localhost_3000_to_8787",
+			method:       http.MethodPost,
+			target:       "http://localhost:8787/api/tasks",
+			cookie:       true,
+			secFetchSite: "same-site",
+			origin:       "http://localhost:3000",
+			wantCode:     http.StatusOK,
+		},
+		{
+			name:         "allow_local_dev_127_0_0_1_3000_to_8787",
+			method:       http.MethodPut,
+			target:       "http://127.0.0.1:8787/api/settings",
+			cookie:       true,
+			secFetchSite: "same-site",
+			origin:       "http://127.0.0.1:3000",
+			wantCode:     http.StatusOK,
+		},
+		{
+			name:         "allow_safe_get_with_cross_site",
+			method:       http.MethodGet,
+			target:       "https://artex.example/api/tasks",
+			cookie:       true,
+			secFetchSite: "cross-site",
+			origin:       "https://evil.example",
+			wantCode:     http.StatusOK,
+		},
+		{
+			name:         "allow_bearer_auth_even_with_cross_site",
+			method:       http.MethodPost,
+			target:       "https://artex.example/api/tasks",
+			cookie:       true,
+			bearer:       true,
+			secFetchSite: "cross-site",
+			origin:       "https://evil.example",
+			wantCode:     http.StatusOK,
+		},
+		{
+			name:     "allow_non_browser_cookie_without_origin_or_fetch_headers",
+			method:   http.MethodPost,
+			target:   "https://artex.example/api/tasks",
+			cookie:   true,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:         "unauthenticated_without_cookie_still_401",
+			method:       http.MethodPost,
+			target:       "https://artex.example/api/tasks",
+			cookie:       false,
+			secFetchSite: "cross-site",
+			origin:       "https://evil.example",
+			wantCode:     http.StatusUnauthorized,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.target, nil)
+			if tc.cookie {
+				r.AddCookie(&http.Cookie{Name: authCookieName, Value: tok})
+			}
+			if tc.bearer {
+				r.Header.Set("Authorization", "Bearer "+tok)
+			}
+			if tc.secFetchSite != "" {
+				r.Header.Set("Sec-Fetch-Site", tc.secFetchSite)
+			}
+			if tc.origin != "" {
+				r.Header.Set("Origin", tc.origin)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.wantCode {
+				t.Fatalf("status=%d want=%d body=%s", w.Code, tc.wantCode, w.Body.String())
+			}
+		})
+	}
+}

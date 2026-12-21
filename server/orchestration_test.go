@@ -16,7 +16,7 @@ func TestToolSpawnTaskUnmarshalsInput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !res.IsError || !strings.Contains(res.Flatten(), "goal 为必填") {
+		if !res.IsError || !strings.Contains(res.Flatten(), "goal é obrigatório") {
 			t.Fatalf("expected goal required error, got isError=%v text=%q", res.IsError, res.Flatten())
 		}
 	})
@@ -26,7 +26,7 @@ func TestToolSpawnTaskUnmarshalsInput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !res.IsError || !strings.Contains(res.Flatten(), "参数无效") {
+		if !res.IsError || !strings.Contains(res.Flatten(), "parâmetros inválidos") {
 			t.Fatalf("expected invalid json error, got isError=%v text=%q", res.IsError, res.Flatten())
 		}
 	})
@@ -40,7 +40,7 @@ func TestToolSpawnTaskUnmarshalsInput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !res.IsError || !strings.Contains(res.Flatten(), "关联任务 #99999 不存在") {
+		if !res.IsError || !strings.Contains(res.Flatten(), "tarefa de origem #99999 não encontrada") {
 			t.Fatalf("expected source_task_ids check after parsing goal, got isError=%v text=%q", res.IsError, res.Flatten())
 		}
 	})

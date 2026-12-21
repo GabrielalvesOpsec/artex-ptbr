@@ -28,7 +28,7 @@ func (s *Server) generateFindingReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.NodeID == nil || *f.NodeID <= 0 {
-		writeErr(w, http.StatusConflict, "漏洞没有可用的探索节点，无法生成复现步骤")
+		writeErr(w, http.StatusConflict, "O achado não possui nó de exploração disponível; não é possível gerar passos de reprodução")
 		return
 	}
 	reporter, err := s.m.pg.GetAgentByKey("reporter")
@@ -37,7 +37,7 @@ func (s *Server) generateFindingReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reporter == nil || !reporter.Enabled {
-		writeErr(w, http.StatusConflict, "报告 Agent 未启用，请在 Agent 管理中启用 reporter")
+		writeErr(w, http.StatusConflict, "O agente de relatórios não está habilitado; ative reporter em Gerenciamento de Agentes")
 		return
 	}
 	if s.resolveChatAgent(&db.Conversation{AgentKey: reporter.Key}) == nil {
@@ -45,7 +45,7 @@ func (s *Server) generateFindingReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.ctx.Err() != nil {
-		writeErr(w, http.StatusServiceUnavailable, "服务正在停止")
+		writeErr(w, http.StatusServiceUnavailable, "O serviço está sendo encerrado")
 		return
 	}
 
@@ -58,18 +58,18 @@ func (s *Server) generateFindingReport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	message := manualFindingReportMessage(f, taskID)
-	conversation, err := s.m.pg.CreateConversation("reporter", fmt.Sprintf("漏洞报告 · finding#%d", f.ID), nil)
+	conversation, err := s.m.pg.CreateConversation("reporter", fmt.Sprintf("Relatório de achado · finding#%d", f.ID), nil)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "创建报告对话失败: "+err.Error())
+		writeErr(w, http.StatusInternalServerError, "Falha ao criar conversa de relatório: "+err.Error())
 		return
 	}
 	if err := s.m.pg.SetFindingReportConversationID(f.ID, conversation.ID); err != nil {
-		writeErr(w, http.StatusInternalServerError, "关联报告对话失败: "+err.Error())
+		writeErr(w, http.StatusInternalServerError, "Falha ao vincular conversa de relatório: "+err.Error())
 		return
 	}
 	s.StartTriggeredRunWithConversation(
 		"reporter",
-		fmt.Sprintf("人工生成步骤与报告 · finding#%d", f.ID),
+		fmt.Sprintf("Geração manual de passos e relatório · finding#%d", f.ID),
 		message,
 		taskID,
 		false,
@@ -87,13 +87,13 @@ func (s *Server) generateFindingReport(w http.ResponseWriter, r *http.Request) {
 
 func manualFindingReportMessage(f *db.DBFinding, taskID int64) string {
 	var b strings.Builder
-	b.WriteString("【人工重新生成步骤与报告】这是一个已经登记的漏洞，请补生成该漏洞的结构化复现步骤和完整详细报告；不要创建新的漏洞记录，也不要修改或删除原始证据。\n")
-	fmt.Fprintf(&b, "独立漏洞记录 ID（finding_id）=%d；探索节点 ID（finding_node_id）=%d。\n", f.ID, *f.NodeID)
+	b.WriteString("[Regeneração manual de passos e relatório] Este é um achado já registrado. Gere os passos estruturados de reprodução e o relatório detalhado completo para este achado; não crie um novo registro de achado e não modifique nem exclua as evidências originais.\n")
+	fmt.Fprintf(&b, "ID do registro independente de achado (finding_id)=%d; ID do nó de exploração (finding_node_id)=%d.\n", f.ID, *f.NodeID)
 	if taskID > 0 {
-		fmt.Fprintf(&b, "来源任务 ID=%d。\n", taskID)
+		fmt.Fprintf(&b, "ID da tarefa de origem=%d.\n", taskID)
 	}
-	b.WriteString("先读取 get_finding_traffic(finding_id) 的当前证据清单及 version，再读取节点详情和任务执行记录；只使用实际保存的请求、响应和执行证据，不臆造步骤或数据包。\n")
-	b.WriteString("报告必须包含“概述”“影响与危害”“受影响范围”“复现步骤”“根因分析”“修复建议”，并在复现步骤中按“步骤 1、步骤 2 …”完整展开。数据包只能引用该漏洞已绑定的真实流量。\n")
-	b.WriteString("最后调用 update_finding_report：finding_id 使用探索节点 ID，evidence_version 使用刚读取的证据版本；报告正文保存为 Markdown。")
+	b.WriteString("Leia primeiro a lista atual de evidências e version via get_finding_traffic(finding_id), depois consulte os detalhes do nó e o histórico de execução da tarefa; utilize apenas requisições, respostas e evidências de execução realmente salvas, sem inventar passos ou pacotes.\n")
+	b.WriteString("O relatório deve conter \"Resumo\", \"Impacto e riscos\", \"Escopo afetado\", \"Passos de reprodução\", \"Análise de causa raiz\" e \"Recomendações de correção\", detalhando os passos de reprodução como \"Passo 1, Passo 2 ...\". Os pacotes devem referenciar apenas tráfego real vinculado a este achado.\n")
+	b.WriteString("Por fim, chame update_finding_report: use o ID do nó de exploração em finding_id e a versão de evidências recém-lida em evidence_version; salve o corpo do relatório em Markdown.")
 	return b.String()
 }

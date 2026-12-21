@@ -966,9 +966,9 @@ func (n *NetstackGateway) serveNetstackUDPRelay(uconn *gonet.UDPConn, srcAddr, o
 	policy := NormalizeUDPPolicy(n.backend.UDPPolicy())
 	upstream := n.backend.ResolveUpstream(src)
 	if policy == UDPPolicyBlock || (policy == UDPPolicyBlockOnProxy && upstream != nil) {
-		reason := "UDP 流量已被策略阻断"
+		reason := "Tráfego UDP bloqueado pela política"
 		if upstream != nil {
-			reason = "已启用出口代理，为防止真实出口 IP 泄露已阻断直连 UDP（OPSEC）"
+			reason = "Proxy de saída ativo: tráfego UDP direto bloqueado para evitar vazamento do IP real de saída (OPSEC)"
 		}
 		n.gw.recordBlockedUDP(start, src, srcAddr.Port, dstIP, dstHost, dstPort, firstPkt, &BlockDecision{
 			Reason:   reason,

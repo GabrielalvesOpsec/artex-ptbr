@@ -350,7 +350,7 @@ func TestNormalizeMCPAccessConfig(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if _, _, err := normalizeMCPAccessConfig(mcpAccessConfig{TrustedProxies: []string{"bad"}}); err == nil || !strings.Contains(err.Error(), "可信代理") {
+	if _, _, err := normalizeMCPAccessConfig(mcpAccessConfig{TrustedProxies: []string{"bad"}}); err == nil || !strings.Contains(err.Error(), "proxies confiáveis") {
 		t.Fatalf("proxy error=%v", err)
 	}
 	tooMany := make([]string, 0, maxMCPAccessEntries+1)

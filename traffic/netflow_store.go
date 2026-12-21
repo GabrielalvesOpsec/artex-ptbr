@@ -347,7 +347,7 @@ func (t *Traffic) RecordNetFlow(rec NetFlowRecord) error {
 		rec.SandboxScope, rec.SandboxOwnerID, rec.ContainerID, rec.SessionID, rec.IntentID, rec.SrcIP, rec.SrcPort, rec.Error,
 	)
 	if err != nil {
-		log.Printf("[traffic] 记录 net_flow %s 失败：%v", rec.ID, err)
+		log.Printf("[traffic] falha ao gravar net_flow %s: %v", rec.ID, err)
 		return err
 	}
 	if t.nfWrites.Add(1)%trimCheckEvery == 0 {
@@ -396,7 +396,7 @@ func (t *Traffic) RecordDNSQuery(rec DNSQueryRecord) error {
 		rec.SandboxScope, rec.SandboxOwnerID, rec.ContainerID, rec.SessionID, rec.IntentID, rec.SrcIP, rec.Error,
 	)
 	if err != nil {
-		log.Printf("[traffic] 记录 dns_query %s 失败：%v", rec.ID, err)
+		log.Printf("[traffic] falha ao gravar dns_query %s: %v", rec.ID, err)
 		return err
 	}
 	if t.dnsWrites.Add(1)%trimCheckEvery == 0 {
@@ -415,7 +415,7 @@ func (t *Traffic) trimTableLocked(table string, maxRows int) {
 		`DELETE FROM `+table+` WHERE id IN (SELECT id FROM `+table+` ORDER BY ts ASC, rowid ASC LIMIT ?)`,
 		excess,
 	); err != nil {
-		log.Printf("[traffic] 滚动清理 %s 失败：%v", table, err)
+		log.Printf("[traffic] falha na limpeza rotativa de %s: %v", table, err)
 		return
 	}
 	t.reclaim()

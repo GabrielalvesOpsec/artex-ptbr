@@ -400,11 +400,11 @@ func (p *WorkerPool) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(raw.ProfileID, &id); err != nil {
 		var text string
 		if err := json.Unmarshal(raw.ProfileID, &text); err != nil {
-			return fmt.Errorf("profile_id 必须是整数或数字字符串")
+			return fmt.Errorf("profile_id deve ser um inteiro ou uma string numérica")
 		}
 		parsed, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
 		if err != nil {
-			return fmt.Errorf("profile_id 必须是整数或数字字符串")
+			return fmt.Errorf("profile_id deve ser um inteiro ou uma string numérica")
 		}
 		id = parsed
 	}
@@ -429,22 +429,22 @@ func ValidateWorkerPools(pools []WorkerPool) error {
 	total := 0
 	for _, pool := range pools {
 		if pool.ProfileID <= 0 {
-			return fmt.Errorf("worker_pools 中 profile_id 必须大于 0")
+			return fmt.Errorf("profile_id em worker_pools deve ser maior que 0")
 		}
 		if pool.Workers <= 0 {
-			return fmt.Errorf("worker_pools 中 workers 必须大于 0")
+			return fmt.Errorf("workers em worker_pools deve ser maior que 0")
 		}
 		if seen[pool.ProfileID] {
-			return fmt.Errorf("worker_pools 中 profile_id %d 重复", pool.ProfileID)
+			return fmt.Errorf("profile_id %d duplicado em worker_pools", pool.ProfileID)
 		}
 		seen[pool.ProfileID] = true
 		if total > 50-pool.Workers {
-			return fmt.Errorf("worker_pools 的 Worker 总数必须在 1 到 50 之间")
+			return fmt.Errorf("o total de Workers em worker_pools deve estar entre 1 e 50")
 		}
 		total += pool.Workers
 	}
 	if total < 1 || total > 50 {
-		return fmt.Errorf("worker_pools 的 Worker 总数必须在 1 到 50 之间")
+		return fmt.Errorf("o total de Workers em worker_pools deve estar entre 1 e 50")
 	}
 	return nil
 }
@@ -556,7 +556,7 @@ func (m *Manager) SetWorkerPools(pools []WorkerPool, legacyWorkers ...int) error
 				return err
 			}
 			if profile == nil {
-				return fmt.Errorf("worker_pools 中 profile_id %d 不存在", pool.ProfileID)
+				return fmt.Errorf("profile_id %d em worker_pools não existe", pool.ProfileID)
 			}
 			if profile.Format == "jev" {
 				return pgdb.ErrJevProfileJudgeOnly
@@ -575,7 +575,7 @@ func (m *Manager) SetWorkerPools(pools []WorkerPool, legacyWorkers ...int) error
 		}
 	} else if len(legacyWorkers) > 0 {
 		if legacyWorkers[0] <= 0 || legacyWorkers[0] > pgdb.MaxTaskWorkerCount {
-			return fmt.Errorf("workers 必须在 1 到 %d 之间", pgdb.MaxTaskWorkerCount)
+			return fmt.Errorf("workers deve estar entre 1 e %d", pgdb.MaxTaskWorkerCount)
 		}
 		workerCount = legacyWorkers[0]
 	}
@@ -592,7 +592,7 @@ func (m *Manager) SetWorkerPools(pools []WorkerPool, legacyWorkers ...int) error
 // SetWorkers persists the concurrent work-agent count and reconciles live tasks.
 func (m *Manager) SetWorkers(n int) error {
 	if n <= 0 || n > pgdb.MaxTaskWorkerCount {
-		return fmt.Errorf("workers 必须在 1 到 %d 之间", pgdb.MaxTaskWorkerCount)
+		return fmt.Errorf("workers deve estar entre 1 e %d", pgdb.MaxTaskWorkerCount)
 	}
 	if err := m.pg.SetSetting(settingWorkers, strconv.Itoa(n)); err != nil {
 		return err
@@ -623,7 +623,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[pg] 数据库配置来源: %s", source)
+	log.Printf("[pg] origem da configuração do banco de dados: %s", source)
 	pg, err := pgdb.Open(dsn)
 	if err != nil {
 		return nil, err
@@ -661,7 +661,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		} else {
 			err = tr.RecoverHostDeleteStages(func(_ int64, taskID int64) (bool, error) {
 				if taskID <= 0 {
-					return false, errors.New("归档流量暂存日志缺少任务 ID")
+					return false, errors.New("log temporário de tráfego arquivado sem ID de tarefa")
 				}
 				task, taskErr := pg.GetTask(taskID)
 				if taskErr != nil {
@@ -717,7 +717,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m.initProxyPool()
 	if m.traffic != nil {
 		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
-			log.Printf("[proxy] 全局代理 %q 无效，已忽略: %v", m.globalProxy, err)
+			log.Printf("[proxy] proxy global %q inválido, ignorado: %v", m.globalProxy, err)
 		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
@@ -918,7 +918,7 @@ const browserMCPName = "browser"
 func (m *Manager) syncBrowserMCPProxy() {
 	servers, err := m.pg.ListMCP()
 	if err != nil {
-		log.Printf("[mcp] browser 代理同步: 读取 MCP 列表失败: %v", err)
+		log.Printf("[mcp] sincronização de proxy do browser: falha ao ler lista de MCP: %v", err)
 		return
 	}
 	var srv *pgdb.MCPServer
@@ -953,13 +953,13 @@ func (m *Manager) syncBrowserMCPProxy() {
 	srv.Args = encodeJSON(args)
 	srv.Env = encodeJSON(env)
 	if _, err := m.pg.SaveMCP(srv); err != nil {
-		log.Printf("[mcp] browser 代理同步失败: %v", err)
+		log.Printf("[mcp] falha na sincronização de proxy do browser: %v", err)
 		return
 	}
 	if proxy != "" {
-		log.Printf("[mcp] browser MCP 已挂捕获代理 %s (CA %s)", proxy, cert)
+		log.Printf("[mcp] browser MCP conectado ao proxy de captura %s (CA %s)", proxy, cert)
 	} else {
-		log.Printf("[mcp] browser MCP 已移除捕获代理配置")
+		log.Printf("[mcp] configuração de proxy de captura removida do browser MCP")
 	}
 }
 

@@ -743,7 +743,7 @@ func (d *DB) ResolveFindingReportConversation(findingID int64) (*int64, error) {
 	err := d.QueryRow(`SELECT c.id FROM conversations c
 	JOIN conversation_activities a ON a.conversation_id=c.id
 	WHERE c.agent_key='reporter' AND (
-	 c.title = '漏洞报告 · finding#' || $1::text OR
+	 c.title = 'Relatório de vulnerabilidade · finding#' || $1::text OR
 	 c.title ILIKE '%finding#' || $1::text || '%' OR
 	 a.detail ILIKE '%finding_id=' || $1::text || '%' OR
 	 a.detail ILIKE '%"finding_id":' || $1::text || '%'
@@ -1021,7 +1021,7 @@ func (d *DB) SetFindingReport(id int64, report string) (int64, error) {
 func (d *DB) SetFindingRemark(id int64, remark string) (int64, error) {
 	remark = strings.TrimSpace(remark)
 	if utf8.RuneCountInString(remark) > MaxFindingRemarkRunes {
-		return 0, fmt.Errorf("备注最多 %d 个字符", MaxFindingRemarkRunes)
+		return 0, fmt.Errorf("a observação deve ter no máximo %d caracteres", MaxFindingRemarkRunes)
 	}
 	res, err := d.Exec(`UPDATE findings SET remark=$1 WHERE id=$2`, remark, id)
 	if err != nil {

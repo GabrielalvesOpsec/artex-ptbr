@@ -40,3 +40,45 @@ func TestPostgresDSNPrecedence(t *testing.T) {
 		t.Fatalf("file dsn verbatim, got %q err %v", got, err)
 	}
 }
+
+func TestRedact(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		leak string
+		want string
+	}{
+		{
+			name: "url userinfo password",
+			in:   "postgres://artex:s3cr3t@127.0.0.1:5432/artex?sslmode=disable",
+			leak: "s3cr3t",
+			want: "postgres://artex:%2A%2A%2A%2A@127.0.0.1:5432/artex?sslmode=disable",
+		},
+		{
+			name: "url query password",
+			in:   "postgres://artex@127.0.0.1:5432/artex?password=s3cr3t&sslmode=disable",
+			leak: "s3cr3t",
+			want: "postgres://artex@127.0.0.1:5432/artex?password=%2A%2A%2A%2A&sslmode=disable",
+		},
+		{
+			name: "libpq kv dsn",
+			in:   "host=127.0.0.1 user=artex password=s3cr3t dbname=artex",
+			leak: "s3cr3t",
+			want: "host=127.0.0.1 user=artex password=**** dbname=artex",
+		},
+		{
+			name: "malformed url with password",
+			in:   "postgres://artex:s3cr3t@bad host:5432/artex",
+			leak: "s3cr3t",
+			want: "postgres://artex:****@bad host:5432/artex",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Redact(tc.in)
+			if got != tc.want {
+				t.Fatalf("Redact(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

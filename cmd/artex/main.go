@@ -39,8 +39,8 @@ const banner = `
 // printBanner writes the startup banner + version/runtime info to stdout.
 func printBanner(addr string) {
 	fmt.Print(banner)
-	fmt.Println("  AI 自主渗透测试系统")
-	fmt.Printf("  版本 %s  ·  %s/%s  ·  %s  ·  监听 %s\n\n",
+	fmt.Println("  Sistema Autônomo de Teste de Intrusão com IA")
+	fmt.Printf("  Versão %s  ·  %s/%s  ·  %s  ·  Escutando em %s\n\n",
 		version, runtime.GOOS, runtime.GOARCH, runtime.Version(), addr)
 }
 
@@ -93,9 +93,9 @@ func run() int {
 		cfgPath = abs
 	}
 	if _, e := os.Stat(cfgPath); e == nil {
-		log.Printf("[config] 配置文件: %s", cfgPath)
+		log.Printf("[config] Arquivo de configuração: %s", cfgPath)
 	} else {
-		log.Printf("[config] 配置文件: %s (不存在 — 将仅尝试环境变量 ARTEX_PG_DSN)", cfgPath)
+		log.Printf("[config] Arquivo de configuração: %s (inexistente — será usada apenas a variável de ambiente ARTEX_PG_DSN)", cfgPath)
 	}
 
 	// 页面「恢复备份」暂存的数据必须在任何组件打开数据目录与数据库之前装好。
@@ -105,7 +105,7 @@ func run() int {
 	}
 	restoreResult, err := server.ApplyPendingRestore(*dataDir, skillDir)
 	if err != nil {
-		log.Printf("[backup] 恢复文件替换未完成，终止本次启动等待重试：%v", err)
+		log.Printf("[backup] Substituição de arquivos da restauração não concluída; inicialização interrompida aguardando nova tentativa: %v", err)
 		return 1
 	}
 	server.SetBootRestoreResult(restoreResult)
@@ -127,8 +127,8 @@ func run() int {
 	settle := time.AfterFunc(selfupdate.SettleDelay, selfupdate.Settle)
 	defer settle.Stop()
 
-	log.Printf("[config] skill 目录: %s", skillDir)
-	log.Printf("[config] 工具资源限制: %s", toolguard.FromEnv().Summary())
+	log.Printf("[config] Diretório de skills: %s", skillDir)
+	log.Printf("[config] Limites de recursos de ferramentas: %s", toolguard.FromEnv().Summary())
 	srv := server.New(ctx, mgr, skillDir, *dataDir, config.BaseDir())
 	defer srv.Close()
 	httpSrv := &http.Server{
@@ -156,9 +156,11 @@ func run() int {
 	}
 
 	log.Println("shutting down...")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = httpSrv.Shutdown(shutdownCtx)
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("[shutdown] Erro ao encerrar servidor HTTP: %v", err)
+	}
 	return code
 }
 

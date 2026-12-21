@@ -44,7 +44,7 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools = append(tools, s.platformTools()...) // 平台操作工具(建改 skill/工具/MCP，给 Auto 用)
 	custom, err := s.customTools()
 	if err != nil {
-		log.Printf("[custom-tool] 加载失败: %v", err)
+		log.Printf("[custom-tool] falha ao carregar: %v", err)
 		return tools, nil
 	}
 	tools = append(tools, custom...)
@@ -177,15 +177,15 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	}
 	_ = json.Unmarshal(in, &head)
 	if strings.TrimSpace(head.TaskID) == "" {
-		return actool.Errorf("task_id 为必填"), nil
+		return actool.Errorf("task_id é obrigatório"), nil
 	}
 	t, ok := s.lookupTask(head.TaskID)
 	if !ok {
-		return actool.Errorf("task 不存在: " + head.TaskID), nil
+		return actool.Errorf("tarefa não encontrada: " + head.TaskID), nil
 	}
 	if s.engine != nil {
 		if !s.engine.beginTaskOperation(t.ID) {
-			return actool.Errorf("任务正在删除，无法操作: " + t.ID), nil
+			return actool.Errorf("a tarefa está sendo excluída e não pode ser operada: " + t.ID), nil
 		}
 		defer s.engine.decInflight(t.ID)
 	}
@@ -211,7 +211,7 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 
 func (s *Server) toolListTasks() actool.CoreTool {
 	return roTool("list_tasks",
-		"列出所有任务(id/描述/目标/状态/运行时长/父任务/LLM 配置)，编排 agent 用它掌握全局、看哪些任务卡太久、各自用哪个 LLM。运行时长只累计实际执行时间，暂停、排队和终态后的时间不计入。llm_profile：任务 planner/worker 用的配置名，(激活配置)=跟随全局激活。",
+		"Lista todas as tarefas (id/descrição/objetivo/status/tempo de execução/tarefa pai/configuração de LLM), usada pelo agente de orquestração para ter visão geral, identificar tarefas travadas há muito tempo e ver qual LLM cada uma usa. O tempo de execução acumula apenas o tempo real ativo, excluindo pausas, fila e estado final. llm_profile: nome da configuração usada pelo planner/worker da tarefa; (configuração ativa) indica que segue a configuração global ativa.",
 		objSchema(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			// id -> name to resolve each task's pinned LLM profile.
@@ -232,11 +232,11 @@ func (s *Server) toolListTasks() actool.CoreTool {
 				}
 				llmState := t.llmStateSnapshot()
 				if llmState.ProfileID == nil {
-					row["llm_profile"] = "(激活配置)"
+					row["llm_profile"] = "(configuração ativa)"
 				} else if n, ok := profName[*llmState.ProfileID]; ok {
 					row["llm_profile"] = n
 				} else {
-					row["llm_profile"] = fmt.Sprintf("#%d(已删除)", *llmState.ProfileID)
+					row["llm_profile"] = fmt.Sprintf("#%d (excluída)", *llmState.ProfileID)
 				}
 				out = append(out, row)
 			}
@@ -248,7 +248,7 @@ func (s *Server) toolListTasks() actool.CoreTool {
 // orchestration agent can pick one for spawn_task's llm_profile. Never leaks keys.
 func (s *Server) toolListLLMProfiles() actool.CoreTool {
 	return roTool("list_llm_profiles",
-		"列出可用的 LLM 配置(profile)：id、名称、模型、格式、是否为当前激活配置。用 id 给 spawn_task 的 llm_profile_id 参数指定子任务专属 LLM（如侦察用便宜模型、利用用强模型）。不含 API Key。",
+		"Lista as configurações de LLM (profiles) disponíveis: id, nome, modelo, formato e se é a configuração ativa atual. Use o id no parâmetro llm_profile_id de spawn_task para atribuir um LLM dedicado a uma subtarefa (por exemplo, modelo econômico para reconhecimento e modelo mais capaz para exploração). Não inclui API Key.",
 		objSchema(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			profs, err := s.m.pg.ListProfiles()
@@ -267,23 +267,23 @@ func (s *Server) toolListLLMProfiles() actool.CoreTool {
 
 func (s *Server) toolSpawnTask() actool.CoreTool {
 	return wrTool("spawn_task",
-		"新建一个子任务并启动探索引擎，返回 task_id。用于把一件事(如一道题/一个目标)派成独立任务。parent_ref 可选：填当前编排关联的父任务 id 做父子关联。",
+		"Cria uma nova subtarefa e inicia o motor de exploração, retornando task_id. Usada para delegar uma demanda (como um desafio/alvo) em uma tarefa independente. parent_ref é opcional: informe o id da tarefa pai associada à orquestração atual para manter o vínculo pai-filho.",
 		objSchema(map[string]any{
-			"description":            strParam("任务描述(简短标题)"),
-			"goal":                   strParam("任务目标(要达成什么)"),
-			"parent_ref":             strParam("可选：父任务 id(做父子关联)"),
-			"source_task_ids":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": fmt.Sprintf("可选：只读继承的来源任务 id 列表(最多 %d 个)。子任务可只读引用这些任务已探明的资产/结论作为起点；与 parent_ref 的纯父子指针不同，这是内容继承。", db.MaxTaskSourceCount)},
-			"llm_profile_id":         map[string]any{"type": "integer", "description": "可选：指定本子任务 planner/worker 用的 LLM 配置 id(见 list_llm_profiles)；留空则继承父任务、再回退全局激活配置"},
-			"no_result_seconds":      map[string]any{"type": "integer", "description": "可选：累计实际运行这些秒后仅检查一次，不足达标漏洞数时停止。0=关闭，正数最低60秒；暂停和排队不计时"},
-			"no_result_min_findings": map[string]any{"type": "integer", "description": "无成果止损最少独立漏洞数，默认1；误报不计"},
-			"no_result_min_severity": map[string]any{"type": "string", "enum": []string{"", "low", "medium", "high", "critical"}, "description": "计数的最低漏洞等级（含以上），空=不限"},
-			"timeout_seconds":        map[string]any{"type": "integer", "description": "可选：任务级超时(秒)。到点后触发优雅收尾并进入 timeout 终态；留空或 0 = 不限时"},
-			"plan_heartbeat_seconds": map[string]any{"type": "integer", "description": "可选：planner 心跳触发间隔(秒)。距上轮规划结束/任务开始满该值且期间无触发 → 触发一轮规划(兜底死锁 + 唤醒去监督飞行中的 worker)。留空或 0 = 默认 600(10min)；"},
-			"seed_first_intent":      map[string]any{"type": "boolean", "description": "可选：对于简单任务可开启，创建时直接下发一条种子意图(内容=描述+目标)让 worker 免等首轮 planner 直接开跑测试；默认 false(走标准先规划再执行)。"},
-			"attachments":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选：要从当前对话工作区附带到新任务工作区(/workspace/uploads/)的文件路径列表，如 [\"uploads/targets.txt\"]。"},
-			"proxy_mode":             map[string]any{"type": "string", "enum": []string{"inherit", "direct", "pool", "proxy"}, "description": "可选：任务容器出口代理模式（inherit=继承全局，direct=直连，pool=代理池自动轮换，proxy=指定节点或自定义 URL）"},
-			"proxy_pool_id":          strParam("可选（proxy_mode=proxy 时）：代理池节点 ID 或名称"),
-			"proxy_url":              strParam("可选（proxy_mode=proxy 且未指定 proxy_pool_id 时）：自定义代理 URL"),
+			"description":            strParam("Descrição da tarefa (título curto)"),
+			"goal":                   strParam("Objetivo da tarefa (o que deve ser alcançado)"),
+			"parent_ref":             strParam("Opcional: id da tarefa pai (vínculo pai-filho)"),
+			"source_task_ids":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": fmt.Sprintf("Opcional: lista de IDs de tarefas de origem para herança somente leitura (máximo %d). A subtarefa pode referenciar em modo somente leitura ativos/conclusões já descobertos nessas tarefas como ponto de partida; diferentemente de parent_ref (apenas ponteiro pai-filho), isto realiza herança de conteúdo.", db.MaxTaskSourceCount)},
+			"llm_profile_id":         map[string]any{"type": "integer", "description": "Opcional: id da configuração de LLM para planner/worker desta subtarefa (veja list_llm_profiles); se omitido, herda da tarefa pai ou recorre à configuração global ativa"},
+			"no_result_seconds":      map[string]any{"type": "integer", "description": "Opcional: verifica uma única vez após acumular estes segundos de execução real e interrompe se o número mínimo de achados qualificados não for atingido. 0=desativado, valor positivo mínimo de 60 segundos; pausas e fila não entram na contagem"},
+			"no_result_min_findings": map[string]any{"type": "integer", "description": "Número mínimo de achados independentes para interrupção por ausência de resultados; padrão 1; falsos positivos não contam"},
+			"no_result_min_severity": map[string]any{"type": "string", "enum": []string{"", "low", "medium", "high", "critical"}, "description": "Severidade mínima de achado contabilizada (ou superior); vazio=qualquer"},
+			"timeout_seconds":        map[string]any{"type": "integer", "description": "Opcional: timeout da tarefa em segundos. Ao vencer, inicia encerramento gracioso e entra no estado final timeout; vazio ou 0 = sem limite"},
+			"plan_heartbeat_seconds": map[string]any{"type": "integer", "description": "Opcional: intervalo de heartbeat do planner em segundos. Quando decorrer este tempo desde o fim da última rodada de planejamento/início da tarefa sem novos disparos, aciona uma rodada de planejamento (evita deadlock e desperta supervisão dos workers ativos). Vazio ou 0 = padrão 600 (10 min)."},
+			"seed_first_intent":      map[string]any{"type": "boolean", "description": "Opcional: pode ser ativado para tarefas simples, emitindo na criação uma intenção inicial (conteúdo=descrição+objetivo) para que o worker comece a testar imediatamente sem aguardar a primeira rodada do planner; padrão false (fluxo padrão: planejar antes de executar)."},
+			"attachments":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Opcional: lista de caminhos de arquivos do workspace da conversa atual para copiar ao workspace da nova tarefa (/workspace/uploads/), ex.: [\"uploads/targets.txt\"]."},
+			"proxy_mode":             map[string]any{"type": "string", "enum": []string{"inherit", "direct", "pool", "proxy"}, "description": "Opcional: modo de proxy de saída do contêiner da tarefa (inherit=herdar global, direct=conexão direta, pool=rotação automática do pool de proxies, proxy=nó específico ou URL personalizada)"},
+			"proxy_pool_id":          strParam("Opcional (quando proxy_mode=proxy): ID ou nome do nó no pool de proxies"),
+			"proxy_url":              strParam("Opcional (quando proxy_mode=proxy e proxy_pool_id não for informado): URL de proxy personalizada"),
 		}, "description", "goal"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -304,30 +304,30 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				ProxyURL             string          `json:"proxy_url"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
-				return actool.Errorf("参数无效: " + err.Error()), nil
+				return actool.Errorf("parâmetros inválidos: " + err.Error()), nil
 			}
 			if strings.TrimSpace(a.Description) == "" {
-				a.Description = "未命名任务"
+				a.Description = "Tarefa sem título"
 			}
 			if strings.TrimSpace(a.Goal) == "" {
-				return actool.Errorf("goal 为必填"), nil
+				return actool.Errorf("goal é obrigatório"), nil
 			}
 			if a.TimeoutSeconds < 0 {
 				a.TimeoutSeconds = 0
 			}
 			// 只读继承来源任务：数量上限 + 每个 id 有效/去重/存在，校验规则与 HTTP 建任务一致。
 			if len(a.SourceTaskIDs) > db.MaxTaskSourceCount {
-				return actool.Errorf(fmt.Sprintf("关联任务最多选择 %d 个", db.MaxTaskSourceCount)), nil
+				return actool.Errorf(fmt.Sprintf("é possível selecionar no máximo %d tarefas de origem", db.MaxTaskSourceCount)), nil
 			}
 			sourceIDs := make([]int64, 0, len(a.SourceTaskIDs))
 			seenSources := map[int64]bool{}
 			for _, raw := range a.SourceTaskIDs {
 				id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 				if err != nil || id <= 0 || seenSources[id] {
-					return actool.Errorf("关联任务 id 无效或重复"), nil
+					return actool.Errorf("id de tarefa de origem inválido ou duplicado"), nil
 				}
 				if _, ok := s.m.Task(strconv.FormatInt(id, 10)); !ok {
-					return actool.Errorf(fmt.Sprintf("关联任务 #%d 不存在", id)), nil
+					return actool.Errorf(fmt.Sprintf("tarefa de origem #%d não encontrada", id)), nil
 				}
 				seenSources[id] = true
 				sourceIDs = append(sourceIDs, id)
@@ -336,7 +336,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			var pin *int64
 			if id := parseProfileID(a.LLMProfileID); id > 0 {
 				if _, ok := s.loadProfileConfig(id); !ok {
-					return actool.Errorf(fmt.Sprintf("LLM 配置 #%d 不存在或未设置 API Key", id)), nil
+					return actool.Errorf(fmt.Sprintf("a configuração de LLM #%d não existe ou não possui API Key definida", id)), nil
 				}
 				pin = &id
 			} else if a.ParentRef != "" {
@@ -360,7 +360,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					ProxyURL:    a.ProxyURL,
 				}, nil)
 				if perr != nil {
-					return actool.Errorf("任务代理配置无效: " + perr.Error()), nil
+					return actool.Errorf("configuração de proxy da tarefa inválida: " + perr.Error()), nil
 				}
 				if norm.Mode != "inherit" {
 					validatedProxy = &ProxyRouteInput{
@@ -431,7 +431,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			}
 			if validatedProxy != nil {
 				if _, perr := s.setContainerProxyRoute("task", t.ID, *validatedProxy); perr != nil {
-					log.Printf("[spawn_task] 任务 #%s 应用代理路由失败: %v", t.ID, perr)
+					log.Printf("[spawn_task] falha ao aplicar rota de proxy na tarefa #%s: %v", t.ID, perr)
 				}
 			}
 			// 共享的建后流程,与 HTTP 建任务(server.go createTask)复用同一段 launchTask:
@@ -443,8 +443,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 }
 
 func (s *Server) toolPauseTask() actool.CoreTool {
-	return wrTool("pause_task", "暂停指定任务(停止其 planner/worker 循环)。",
-		objSchema(map[string]any{"task_id": strParam("要暂停的任务 id")}, "task_id"),
+	return wrTool("pause_task", "Pausa a tarefa especificada (interrompe os ciclos de planner/worker).",
+		objSchema(map[string]any{"task_id": strParam("ID da tarefa a pausar")}, "task_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				TaskID string `json:"task_id"`
@@ -452,7 +452,7 @@ func (s *Server) toolPauseTask() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			t, ok := s.m.Task(a.TaskID)
 			if !ok {
-				return actool.Errorf("task 不存在: " + a.TaskID), nil
+				return actool.Errorf("tarefa não encontrada: " + a.TaskID), nil
 			}
 			if _, err := s.applyTaskControlWithCause(t, "pause", agent.AbortPausedByOrchestrator); err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -463,8 +463,8 @@ func (s *Server) toolPauseTask() actool.CoreTool {
 
 func (s *Server) toolResumeTask() actool.CoreTool {
 	return wrTool("resume_task",
-		"恢复已暂停的任务，或原地重新打开已结束(done/failed/timeout)且仍有未完成目标或待执行(open)意图的任务继续运行（保留已有探索图、发现与 frontier，不新建重复任务）。当用户要求继续/重开已有任务时，优先使用本工具（或 set_task_goals / add_task_intent），不要用 spawn_task 另起重复任务。",
-		objSchema(map[string]any{"task_id": strParam("要恢复/重新打开的任务 id；在任务内主 Agent 对话中可省略（默认当前任务）")}),
+		"Retoma uma tarefa pausada ou reabre no próprio local uma tarefa finalizada (done/failed/timeout) que ainda tenha objetivos em aberto ou intenções pendentes (open) para continuar executando (preservando o grafo de exploração, achados e frontier existentes, sem criar tarefa duplicada). Quando o usuário pedir para continuar/reabrir uma tarefa existente, prefira esta ferramenta (ou set_task_goals / add_task_intent) em vez de criar uma duplicata com spawn_task.",
+		objSchema(map[string]any{"task_id": strParam("ID da tarefa a retomar/reabrir; pode ser omitido na conversa do agente principal dentro da tarefa (usa a tarefa atual por padrão)")}),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				TaskID string `json:"task_id"`
@@ -476,15 +476,15 @@ func (s *Server) toolResumeTask() actool.CoreTool {
 				if rawID == "" {
 					rawID = curID
 				} else if canon, ok := canonicalTaskID(rawID); !ok || canon != curID {
-					return actool.Errorf(fmt.Sprintf("当前在任务 #%s 上下文中，只能恢复当前任务", curID)), nil
+					return actool.Errorf(fmt.Sprintf("no contexto da tarefa #%s só é possível retomar a tarefa atual", curID)), nil
 				}
 			}
 			if rawID == "" {
-				return actool.Errorf("task_id 为必填"), nil
+				return actool.Errorf("task_id é obrigatório"), nil
 			}
 			t, ok := s.lookupTask(rawID)
 			if !ok {
-				return actool.Errorf("task 不存在: " + rawID), nil
+				return actool.Errorf("tarefa não encontrada: " + rawID), nil
 			}
 			res, err := s.resumeOrReopenTask(t, agent.AbortPausedByOrchestrator)
 			if err != nil {
@@ -495,30 +495,30 @@ func (s *Server) toolResumeTask() actool.CoreTool {
 }
 
 func (s *Server) toolGetTaskGraph() actool.CoreTool {
-	return roTool("get_task_graph", "读指定任务的探索图总览(同 graph_overview：资产计数/frontier/发现/覆盖等)，用 task_id 指定任务。",
-		objSchema(map[string]any{"task_id": strParam("任务 id")}, "task_id"),
+	return roTool("get_task_graph", "Lê a visão geral do grafo de exploração da tarefa especificada (igual a graph_overview: contagem de ativos/frontier/achados/cobertura etc.), informando task_id.",
+		objSchema(map[string]any{"task_id": strParam("ID da tarefa")}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).GraphOverviewTool)
 		})
 }
 
 func (s *Server) toolListTaskFindings() actool.CoreTool {
-	return roTool("list_task_findings", "读指定任务的确认漏洞(含 flag/PoC；每条带 id/task_id/intent_id/vulnclass/severity/摘要/状态)，用 task_id 指定任务。",
-		objSchema(map[string]any{"task_id": strParam("任务 id")}, "task_id"),
+	return roTool("list_task_findings", "Lê os achados confirmados da tarefa especificada (incluindo flag/PoC; cada item traz id/task_id/intent_id/vulnclass/severity/resumo/status), informando task_id.",
+		objSchema(map[string]any{"task_id": strParam("ID da tarefa")}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).ListFindingsTool)
 		})
 }
 
 func (s *Server) toolAddHint() actool.CoreTool {
-	return wrTool("add_task_hint", "给指定任务注入战略提示(该任务的 planner 下轮生成意图时会读到)。\n"+
-		"★优先批量：多条提示放进 hints 数组一次提交（返回 ids 数组，与 hints 等长同序，失败项 id=0）；单条则省略 hints 直接给顶层 text。",
+	return wrTool("add_task_hint", "Injeta dicas estratégicas na tarefa especificada (o planner da tarefa lerá na próxima rodada de geração de intenções).\n"+
+		"★ Prefira envio em lote: coloque várias dicas no array hints em uma única chamada (retorna o array ids com mesmo tamanho e ordem de hints; itens com falha têm id=0); para uma única dica, omita hints e use o campo text no nível raiz.",
 		objSchema(map[string]any{
-			"task_id":      strParam("任务 id"),
-			"hints":        map[string]any{"type": "array", "description": "【优先用这个】提示数组，每个元素字段同顶层（text/asset_ids/traffic_refs）。", "items": objSchema(map[string]any{"text": strParam("提示内容"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": agent.HintTrafficSchema()})},
-			"text":         strParam("[单条] 提示内容"),
+			"task_id":      strParam("ID da tarefa"),
+			"hints":        map[string]any{"type": "array", "description": "[Preferencial] Array de dicas; cada item usa os mesmos campos do nível raiz (text/asset_ids/traffic_refs).", "items": objSchema(map[string]any{"text": strParam("Conteúdo da dica"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": agent.HintTrafficSchema()})},
+			"text":         strParam("[Única] Conteúdo da dica"),
 			"traffic_refs": agent.HintTrafficSchema(),
-			"asset_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "锚定的资产 id（可选，0/1/多个；该任务内的资产 id）"},
+			"asset_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "IDs de ativos vinculados (opcional, 0/1/vários; IDs de ativos pertencentes a esta tarefa)"},
 		}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).AddHintTool)
@@ -527,13 +527,13 @@ func (s *Server) toolAddHint() actool.CoreTool {
 
 func (s *Server) toolSetTaskGoals() actool.CoreTool {
 	return wrTool("set_task_goals",
-		"给指定任务新增探索目标(goal)，写入任务图并自动把已完成/暂停的任务拉回运行态继续规划执行（保留已有图谱与发现，无需另起新任务）。\n"+
-			"★优先批量：多个目标放进 goals 数组一次提交（返回 ids 与之等长同序，失败项 id=0，详情见 errors）；单条则省略 goals 直接给顶层 text。",
+		"Adiciona novos objetivos de exploração (goal) à tarefa especificada, grava no grafo da tarefa e retorna automaticamente tarefas concluídas/pausadas ao estado em execução para continuar planejando e executando (preservando grafo e achados existentes, sem criar nova tarefa).\n"+
+			"★ Prefira envio em lote: coloque vários objetivos no array goals em uma única chamada (retorna ids com mesmo tamanho e ordem; itens com falha têm id=0, detalhes em errors); para um único objetivo, omita goals e use o campo text no nível raiz.",
 		objSchema(map[string]any{
-			"task_id":   strParam("任务 id"),
-			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组，按顺序处理。每个元素：text（必填，一个独立可验证的最终目标）+ vulnclass（可选）。", "items": objSchema(map[string]any{"text": strParam("一个独立可验证的最终目标"), "vulnclass": strParam("可选：对应漏洞类，如 SQLi/IDOR")}, "text")},
-			"text":      strParam("[单条] 一个独立可验证的最终目标"),
-			"vulnclass": strParam("[单条] 对应漏洞类(若明确)，如 SQLi/IDOR；业务逻辑目标可留空"),
+			"task_id":   strParam("ID da tarefa"),
+			"goals":     map[string]any{"type": "array", "description": "[Preferencial] Array de novos objetivos, processados em ordem. Cada item: text (obrigatório, um objetivo final independente e verificável) + vulnclass (opcional).", "items": objSchema(map[string]any{"text": strParam("Um objetivo final independente e verificável"), "vulnclass": strParam("Opcional: classe de vulnerabilidade correspondente, ex.: SQLi/IDOR")}, "text")},
+			"text":      strParam("[Único] Um objetivo final independente e verificável"),
+			"vulnclass": strParam("[Único] Classe de vulnerabilidade (se definida), ex.: SQLi/IDOR; deixe vazio para objetivos de regra de negócio"),
 		}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).SetGoalsTool)
@@ -542,15 +542,15 @@ func (s *Server) toolSetTaskGoals() actool.CoreTool {
 
 func (s *Server) toolAddTaskIntent() actool.CoreTool {
 	return wrTool("add_task_intent",
-		"给指定任务直接下发探索意图(intent)写入 frontier，并自动把已完成/暂停的任务拉回运行态让 worker 领取执行（保留已有图谱与发现，无需另起新任务）。\n"+
-			"★优先批量：多个方向放进 intents 数组一次提交（返回 ids 与之等长同序，失败项 id=0，详情见 errors）；单条则省略 intents 直接给顶层 summary。",
+		"Despacha diretamente intenções de exploração (intent) para o frontier da tarefa especificada e retorna automaticamente tarefas concluídas/pausadas ao estado em execução para que workers assumam a execução (preservando grafo e achados existentes, sem criar nova tarefa).\n"+
+			"★ Prefira envio em lote: coloque várias direções no array intents em uma única chamada (retorna ids com mesmo tamanho e ordem; itens com falha têm id=0, detalhes em errors); para uma única intenção, omita intents e use summary no nível raiz.",
 		objSchema(map[string]any{
-			"task_id":    strParam("任务 id"),
-			"intents":    map[string]any{"type": "array", "description": "【优先用这个】要新增的探索方向数组，每个元素字段同顶层（summary/asset_ids/parent_ids/priority）。", "items": objSchema(map[string]any{"summary": strParam("探索方向摘要"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "priority": map[string]any{"type": "integer"}}, "summary")},
-			"summary":    strParam("[单条] 一句话描述这个探索方向：做什么+为什么"),
-			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "目标资产 id（可选，0/1/多个）"},
-			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游锚点 fact/finding 节点 id（可选，0/1/多个；顶层全新方向请留空）"},
-			"priority":   map[string]any{"type": "integer", "description": "优先级 0-10，默认 5；直投紧急意图建议 8-10"},
+			"task_id":    strParam("ID da tarefa"),
+			"intents":    map[string]any{"type": "array", "description": "[Preferencial] Array de novas direções de exploração; cada item usa os mesmos campos do nível raiz (summary/asset_ids/parent_ids/priority).", "items": objSchema(map[string]any{"summary": strParam("Resumo da direção de exploração"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "priority": map[string]any{"type": "integer"}}, "summary")},
+			"summary":    strParam("[Única] Uma frase descrevendo esta direção de exploração: o que fazer + por quê"),
+			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "IDs dos ativos-alvo (opcional, 0/1/vários)"},
+			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "IDs dos nós âncora fact/finding de origem (opcional, 0/1/vários; deixe vazio para nova direção de nível raiz)"},
+			"priority":   map[string]any{"type": "integer", "description": "Prioridade de 0 a 10, padrão 5; recomenda-se 8 a 10 para intenções urgentes diretas"},
 		}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).AddIntentTool)
@@ -559,11 +559,11 @@ func (s *Server) toolAddTaskIntent() actool.CoreTool {
 
 func (s *Server) toolGetWorkerTrace() actool.CoreTool {
 	return roTool("get_task_worker_trace",
-		"看指定任务里某个 work(意图)的执行过程：get_task_worker_trace(task_id, intent_id) 看步骤摘要；再带 step_ids=[...] 取那几步完整内容(一次最多 5 个,多传只返回前 5 个)。",
+		"Visualiza o processo de execução de um work (intenção) em uma tarefa: chame get_task_worker_trace(task_id, intent_id) para ver o resumo dos passos; depois informe step_ids=[...] para obter o conteúdo completo daqueles passos (máximo de 5 por chamada; se informar mais, retorna apenas os 5 primeiros).",
 		objSchema(map[string]any{
-			"task_id":   strParam("任务 id"),
-			"intent_id": map[string]any{"type": "integer", "description": "意图 id(该任务里的 work)"},
-			"step_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "可选：要取完整内容的步骤 id(一次最多 5 个,多传只返回前 5 个,其余在 omitted_step_ids 里列出)"},
+			"task_id":   strParam("ID da tarefa"),
+			"intent_id": map[string]any{"type": "integer", "description": "ID da intenção (work dentro desta tarefa)"},
+			"step_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Opcional: IDs dos passos cujo conteúdo completo deseja ler (máximo de 5 por chamada; os excedentes aparecem em omitted_step_ids)"},
 		}, "task_id", "intent_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).GetWorkerTraceTool)
@@ -571,16 +571,16 @@ func (s *Server) toolGetWorkerTrace() actool.CoreTool {
 }
 
 func (s *Server) toolListWorkerTraces() actool.CoreTool {
-	return roTool("list_task_worker_traces", "列出指定任务里跑过哪些 work(意图) + 各自步数，用于发现哪些 work 值得翻看(再用 get_task_worker_trace)。",
-		objSchema(map[string]any{"task_id": strParam("任务 id")}, "task_id"),
+	return roTool("list_task_worker_traces", "Lista quais works (intenções) foram executados na tarefa especificada e a quantidade de passos de cada um, para identificar quais vale inspecionar com get_task_worker_trace.",
+		objSchema(map[string]any{"task_id": strParam("ID da tarefa")}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).ListWorkerTracesTool)
 		})
 }
 
 func (s *Server) toolSearchWorkerTraces() actool.CoreTool {
-	return roTool("search_task_worker_traces", "在指定任务里按关键字搜索所有 work 的执行过程(返回命中步骤摘要 + intent_id)。",
-		objSchema(map[string]any{"task_id": strParam("任务 id"), "q": strParam("搜索关键字")}, "task_id", "q"),
+	return roTool("search_task_worker_traces", "Pesquisa por palavra-chave no histórico de execução de todos os works da tarefa especificada (retorna resumo dos passos encontrados + intent_id).",
+		objSchema(map[string]any{"task_id": strParam("ID da tarefa"), "q": strParam("Palavra-chave de busca")}, "task_id", "q"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).SearchWorkerTracesTool)
 		})
@@ -588,10 +588,10 @@ func (s *Server) toolSearchWorkerTraces() actool.CoreTool {
 
 func (s *Server) toolGetTaskNodeDetail() actool.CoreTool {
 	return roTool("get_task_node_detail",
-		"读指定任务里某个探索图节点的完整内容(发现/事实/意图/目标：摘要 + 详情/证据/PoC)。id 为探索节点 id(如 report_finding 返回、或 list_task_findings 里的 id)。写漏洞报告前用它取该漏洞的完整证据。",
+		"Lê o conteúdo completo de um nó do grafo de exploração da tarefa especificada (achado/fato/intenção/objetivo: resumo + detalhes/evidências/PoC). id é o ID do nó de exploração (como retornado por report_finding ou list_task_findings). Use antes de redigir o relatório para obter todas as evidências do achado.",
 		objSchema(map[string]any{
-			"task_id": strParam("任务 id"),
-			"id":      map[string]any{"type": "integer", "description": "探索图节点 id(非资产 id)"},
+			"task_id": strParam("ID da tarefa"),
+			"id":      map[string]any{"type": "integer", "description": "ID do nó do grafo de exploração (não o ID do ativo)"},
 		}, "task_id", "id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).NodeDetailTool)
@@ -604,11 +604,11 @@ func (s *Server) toolGetTaskNodeDetail() actool.CoreTool {
 // task-agnostic, so this host tool needs no task_id / exploration store.
 func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 	return wrTool("update_finding_report",
-		"为已登记的漏洞写入/更新【详细报告】(Markdown 全文,整段覆盖旧内容)。finding_id 传 report_finding 返回的那个 id(\"finding recorded: <id>\" 里的数字)。报告建议包含:漏洞概述、影响与危害、复现步骤、证据/PoC、修复建议。",
+		"Grava/atualiza o [relatório detalhado] (Markdown completo, sobrescrevendo o conteúdo anterior) de um achado já registrado. Em finding_id, passe o id retornado por report_finding (o número em \"finding recorded: <id>\"). Recomenda-se que o relatório inclua: resumo da vulnerabilidade, impacto e riscos, passos de reprodução, evidências/PoC e recomendações de correção.",
 		objSchema(map[string]any{
-			"finding_id":       map[string]any{"type": "integer", "description": "目标漏洞 id(report_finding 返回的 id)"},
-			"report":           strParam("详细报告全文,Markdown 格式"),
-			"evidence_version": map[string]any{"type": "integer", "description": "get_finding_traffic 返回的证据 version；用于防止报告覆盖新的证据变更"},
+			"finding_id":       map[string]any{"type": "integer", "description": "ID do achado alvo (id retornado por report_finding)"},
+			"report":           strParam("Texto completo do relatório detalhado em formato Markdown"),
+			"evidence_version": map[string]any{"type": "integer", "description": "Versão de evidências (version) retornada por get_finding_traffic; evita que o relatório sobrescreva alterações mais recentes de evidências"},
 		}, "finding_id", "report"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -619,7 +619,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			nodeID := parseProfileID(a.FindingID) // 复用「数字或数字字符串」解析
 			if nodeID <= 0 {
-				return actool.Errorf("finding_id 无效"), nil
+				return actool.Errorf("finding_id inválido"), nil
 			}
 			fid, err := s.m.pg.FindingIDByNodeID(nodeID)
 			if err != nil {
@@ -631,12 +631,12 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 				}
 				if f, err := s.m.pg.GetFinding(fid); err == nil && f != nil && f.TaskID != nil {
 					if err := s.archiveFindingScreenshots(*f.TaskID, a.Report); err != nil {
-						return actool.Errorf("归档报告截图失败: " + err.Error()), nil
+						return actool.Errorf("falha ao arquivar capturas de tela do relatório: " + err.Error()), nil
 					}
 				}
 				if conversationID := intercept.ConvIDFromContext(ctx); conversationID > 0 {
 					if err := s.m.pg.SetFindingReportConversationID(fid, conversationID); err != nil {
-						return actool.Errorf("关联报告对话失败: " + err.Error()), nil
+						return actool.Errorf("falha ao vincular conversa de relatório: " + err.Error()), nil
 					}
 				}
 			}
@@ -645,7 +645,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if n == 0 {
-				return actool.Errorf(fmt.Sprintf("未找到 finding_id=%d 对应的漏洞记录(先用 report_finding 登记)", nodeID)), nil
+				return actool.Errorf(fmt.Sprintf("registro de achado não encontrado para finding_id=%d (registre antes com report_finding)", nodeID)), nil
 			}
 			return actool.Text(fmt.Sprintf("finding %d report updated (%d chars)", nodeID, len(a.Report))), nil
 		})
@@ -719,7 +719,7 @@ func (s *Server) seedOrchestrationTools() {
 		// Re-apply the opt-in after startup seeding so an existing database gets
 		// both reporter visibility and the repaired Playwright launch arguments.
 		if err := s.setReporterBrowserScreenshotVisibility(true); err != nil {
-			log.Printf("[reporter] 截图 MCP 启动配置同步失败: %v", err)
+			log.Printf("[reporter] falha ao sincronizar configuração inicial do MCP de captura de tela: %v", err)
 		}
 	}
 	s.seedFindingTrafficTools() // 增加可选证据参数及只读证据工具，保留用户配置
@@ -750,9 +750,9 @@ func (s *Server) migrateReporterWorkflow() {
 	if current, err := s.m.pg.CurrentPrompt(reporter.ID); err == nil &&
 		(strings.Contains(current, "update_finding_reproduction") || strings.Contains(current, "漏洞步骤编写 agent")) {
 		if _, err := s.m.pg.ResetPromptToDefault(reporter.ID, agent.ReporterDefaultPrompt); err != nil {
-			log.Printf("[reporter] 旧版提示词迁移失败: %v", err)
+			log.Printf("[reporter] falha ao migrar prompt legado: %v", err)
 		} else {
-			log.Printf("[reporter] 已将旧版复现步骤提示词迁移为 Markdown 报告流程")
+			log.Printf("[reporter] prompt legado de passos de reprodução migrado para fluxo de relatório Markdown")
 		}
 	}
 
@@ -764,12 +764,12 @@ func (s *Server) migrateReporterWorkflow() {
 	})
 	// 旧行保留在工具目录里供历史审计，但不能继续被运行时广告或调用。
 	if _, err := s.m.pg.Exec(`UPDATE tools SET enabled=false, updated_at=now() WHERE key='update_finding_reproduction' AND system`); err != nil {
-		log.Printf("[reporter] 旧 reproduction 工具停用失败: %v", err)
+		log.Printf("[reporter] falha ao desativar ferramenta legada reproduction: %v", err)
 	}
 
 	triggers, err := s.m.pg.ListTriggersFor("reporter")
 	if err != nil {
-		log.Printf("[reporter] 读取触发器失败: %v", err)
+		log.Printf("[reporter] falha ao ler gatilhos: %v", err)
 		return
 	}
 	for _, t := range triggers {
@@ -778,10 +778,10 @@ func (s *Server) migrateReporterWorkflow() {
 		}
 		t.ToolCallMessage = reporterToolCallMessage
 		if err := s.m.pg.UpdateTrigger(t); err != nil {
-			log.Printf("[reporter] 旧触发器迁移失败: %v", err)
+			log.Printf("[reporter] falha ao migrar gatilho legado: %v", err)
 			continue
 		}
-		log.Printf("[reporter] 已将旧 reproduction 触发器迁移为报告保存流程")
+		log.Printf("[reporter] gatilho legado reproduction migrado para fluxo de gravação de relatório")
 	}
 }
 
@@ -820,7 +820,7 @@ func (s *Server) refreshBuiltinToolSchemas() {
 		}
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
-	log.Printf("[tools] 已刷新 orchestration/platform 工具 schema 到代码默认(一次性)")
+	log.Printf("[tools] schemas das ferramentas de orchestration/platform atualizados para o padrão do código (única vez)")
 }
 
 // unbindGoalMetDefault removes goal_met's default "planner" binding ONCE (guarded by
@@ -834,7 +834,7 @@ func (s *Server) unbindGoalMetDefault() {
 		return
 	}
 	if err := s.m.pg.RemoveAgentFromTool("planner", "goal_met"); err != nil {
-		log.Printf("[tools] goal_met 解绑 planner 失败: %v", err)
+		log.Printf("[tools] falha ao desvincular goal_met de planner: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -864,10 +864,10 @@ func (s *Server) reseedGoalsPrompt() {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
-		log.Printf("[prompts] goals 提示词重刷为新默认失败: %v", err)
+		log.Printf("[prompts] falha ao regravar prompt padrão de goals: %v", err)
 		return
 	}
-	log.Printf("[prompts] goals 提示词已追加新默认版本(加入抽操作约束步,一次性)")
+	log.Printf("[prompts] nova versão padrão do prompt de goals adicionada (etapa de extração de restrições, única vez)")
 }
 
 // reseedMainAgentPrompt 把 mainagent 提示词刷成【当前代码默认】——默认正文新增了「目标全部
@@ -894,10 +894,10 @@ func (s *Server) reseedMainAgentPrompt() {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
-		log.Printf("[prompts] mainagent 提示词重刷为新默认失败: %v", err)
+		log.Printf("[prompts] falha ao regravar prompt padrão de mainagent: %v", err)
 		return
 	}
-	log.Printf("[prompts] mainagent 提示词已追加新默认版本(加入目标达成后反问建目标,一次性)")
+	log.Printf("[prompts] nova versão padrão do prompt de mainagent adicionada (confirmação de novo objetivo após conclusão, única vez)")
 }
 
 // reseedAutoPrompt 把 auto 提示词刷成【当前代码默认】——加入 resume_task /
@@ -920,10 +920,10 @@ func (s *Server) reseedAutoPrompt() {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
-		log.Printf("[prompts] auto 提示词重刷为新默认失败: %v", err)
+		log.Printf("[prompts] falha ao regravar prompt padrão de auto: %v", err)
 		return
 	}
-	log.Printf("[prompts] auto 提示词已追加新默认版本(加入 resume_task/set_task_goals/add_task_intent,一次性)")
+	log.Printf("[prompts] nova versão padrão do prompt de auto adicionada (resume_task/set_task_goals/add_task_intent, única vez)")
 }
 
 // reseedPlannerPrompt 把 planner 提示词刷成【当前代码默认】——默认正文做了精简重构,并把「克制」降级为
@@ -951,10 +951,10 @@ func (s *Server) reseedPlannerPrompt() {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
-		log.Printf("[prompts] planner 提示词重刷为新默认失败: %v", err)
+		log.Printf("[prompts] falha ao regravar prompt padrão de planner: %v", err)
 		return
 	}
-	log.Printf("[prompts] planner 提示词已追加新默认版本(精简重构+克制降级去重+深度优先+否定复核上界,一次性)")
+	log.Printf("[prompts] nova versão padrão do prompt de planner adicionada (refatoração compacta + profundidade prioritária, única vez)")
 }
 
 // reseedWorkerPrompt 把 worker 提示词刷成【当前代码默认】——默认正文 record_fact 段删掉了「否定类结论
@@ -981,10 +981,10 @@ func (s *Server) reseedWorkerPrompt() {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
-		log.Printf("[prompts] worker 提示词重刷为新默认失败: %v", err)
+		log.Printf("[prompts] falha ao regravar prompt padrão de worker: %v", err)
 		return
 	}
-	log.Printf("[prompts] worker 提示词已追加新默认版本(查上下文段收敛为 list_assets/list_findings,去掉 list_facts/node_detail/asset_neighbors,一次性)")
+	log.Printf("[prompts] nova versão padrão do prompt de worker adicionada (consulta de contexto simplificada, única vez)")
 }
 
 // reporterToolCallMessage 必须无条件要求先读一次 get_finding_traffic 再写报告。
@@ -992,11 +992,11 @@ func (s *Server) reseedWorkerPrompt() {
 // 写成「启用自动绑定才读」,默认关闭配置下 reporter 就不会传 evidence_version,
 // SetFindingReportVersionByNodeID 便按 legacy 语义写 -1,漏洞详情与 Markdown 导出
 // 从此常驻「证据已变更，报告待更新」,而 UI 上没有任何入口能把它清掉。
-const reporterToolCallMessage = "上面刚有一个漏洞被 report_finding 登记。请读取返回 JSON 的 finding_id（独立漏洞记录 ID）与 finding_node_id（探索节点 ID），" +
-	"先用 get_finding_traffic(finding_id) 读取当前证据清单及其 version（空清单是正常情况，照常写报告）；" +
-	"若运行指引启用自动绑定，在读取前先核实并关联本次漏洞的流量。节点详情使用 finding_node_id。" +
-	"最后调用 update_finding_report(finding_id=finding_node_id, report, evidence_version=实际读取版本) 保存，" +
-	"evidence_version 必须传，否则报告会被永久标记为待更新。不要混用两种编号。"
+const reporterToolCallMessage = "Um achado acabou de ser registrado acima via report_finding. Leia no JSON retornado os campos finding_id (ID do registro independente de achado) e finding_node_id (ID do nó de exploração); " +
+	"primeiro chame get_finding_traffic(finding_id) para ler a lista atual de evidências e seu version (lista vazia é normal — redija o relatório normalmente); " +
+	"se as diretrizes de execução ativarem a vinculação automática, verifique e vincule o tráfego deste achado antes da leitura. Use finding_node_id para detalhes do nó. " +
+	"Por fim, salve chamando update_finding_report(finding_id=finding_node_id, report, evidence_version=<versão lida>); " +
+	"evidence_version é obrigatório, caso contrário o relatório ficará permanentemente marcado como pendente de atualização. Não misture os dois IDs."
 
 // 旧版触发消息(0.3.8 及更早)。只有仍与它逐字相同的记录才会被迁移覆盖，用户改过的保持原样。
 const reporterToolCallMessageV1 = "上面刚有一个漏洞被 report_finding 登记。请从触发上下文里取出 finding_id" +
@@ -1015,7 +1015,7 @@ func (s *Server) upgradeReporterTriggerMessage() {
 	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 只尝试一次
 	triggers, err := s.m.pg.ListTriggersFor("reporter")
 	if err != nil {
-		log.Printf("[reporter] 读取触发器失败: %v", err)
+		log.Printf("[reporter] falha ao ler gatilhos: %v", err)
 		return
 	}
 	for _, t := range triggers {
@@ -1024,10 +1024,10 @@ func (s *Server) upgradeReporterTriggerMessage() {
 		}
 		t.ToolCallMessage = reporterToolCallMessage
 		if err := s.m.pg.UpdateTrigger(t); err != nil {
-			log.Printf("[reporter] 升级触发消息失败: %v", err)
+			log.Printf("[reporter] falha ao atualizar mensagem de gatilho: %v", err)
 			return
 		}
-		log.Printf("[reporter] 触发消息已升级为读取并回传 evidence_version")
+		log.Printf("[reporter] mensagem de gatilho atualizada para ler e retornar evidence_version")
 	}
 }
 
@@ -1045,20 +1045,20 @@ func (s *Server) seedReporterAgent() {
 	if exist, _ := s.m.pg.GetAgentByKey("reporter"); exist != nil {
 		return // key 已被占用(用户手建过)——不覆盖
 	}
-	a, err := s.m.pg.CreateAgent("reporter", "报告撰写",
-		"漏洞详细报告撰写：发现漏洞时自动触发，查取证据与执行过程后写 Markdown 报告并回写。")
+	a, err := s.m.pg.CreateAgent("reporter", "Elaboração de Relatório de Vulnerabilidade",
+		"Elaboração detalhada de relatório de vulnerabilidade: acionada automaticamente ao encontrar uma vulnerabilidade, coleta evidências e processo de execução, escreve o relatório Markdown e faz write-back.")
 	if err != nil {
-		log.Printf("[reporter] 创建 agent 失败: %v", err)
+		log.Printf("[reporter] falha ao criar agente: %v", err)
 		return
 	}
 	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ReporterDefaultPrompt); err != nil {
-		log.Printf("[reporter] seed prompt 失败: %v", err)
+		log.Printf("[reporter] falha no seed do prompt: %v", err)
 	}
 	// 触发运行策略：parallel + none —— 一漏洞一报告、多个 finding 并发各写各的。
 	// merge 必须为 none：否则(默认 all)一波 finding 会被合并成一次运行，并行就没意义。
 	// maxParallel=5：同时最多 5 个报告会话，避免瞬时太多 LLM 调用。
 	if err := s.m.pg.SetAgentTriggerBehavior("reporter", "parallel", "none", 5); err != nil {
-		log.Printf("[reporter] 设置触发运行策略失败: %v", err)
+		log.Printf("[reporter] falha ao configurar política de execução de gatilho: %v", err)
 	}
 	// 绑定它需要的工具：写报告 + 读证据/执行过程/态势。
 	if err := s.m.pg.AddAgentToToolBinding("reporter", []string{
@@ -1066,7 +1066,7 @@ func (s *Server) seedReporterAgent() {
 		"get_task_worker_trace", "list_task_worker_traces", "search_task_worker_traces",
 		"get_task_graph",
 	}); err != nil {
-		log.Printf("[reporter] 绑定工具失败: %v", err)
+		log.Printf("[reporter] falha ao vincular ferramentas: %v", err)
 	}
 	// 触发器：report_finding 被调用即触发（工具返回 "finding recorded: <id>" 带上 finding_id，
 	// 任务 id 也在触发消息里）。
@@ -1077,9 +1077,9 @@ func (s *Server) seedReporterAgent() {
 		ToolNames:       []string{"report_finding"},
 		ToolCallMessage: reporterToolCallMessage,
 	}); err != nil {
-		log.Printf("[reporter] 创建触发器失败: %v", err)
+		log.Printf("[reporter] falha ao criar gatilho: %v", err)
 	}
-	log.Printf("[reporter] 已预置「报告撰写」agent + finding 触发器")
+	log.Printf("[reporter] agente de elaboração de relatórios e gatilho de finding pré-configurados")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so
@@ -1090,7 +1090,7 @@ func (s *Server) seedAutoReportFindingBinding() {
 		return
 	}
 	if err := s.m.pg.AddAgentToToolBinding("auto", []string{"report_finding"}); err != nil {
-		log.Printf("[auto] report_finding 默认绑定失败: %v", err)
+		log.Printf("[auto] falha na vinculação padrão de report_finding: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -1106,7 +1106,7 @@ func (s *Server) seedPlannerDefaultBindings() {
 		return
 	}
 	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"report_finding"}); err != nil {
-		log.Printf("[planner] report_finding 默认绑定失败: %v", err)
+		log.Printf("[planner] falha na vinculação padrão de report_finding: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -1123,7 +1123,7 @@ func (s *Server) seedPlannerListAssetsBinding() {
 		return
 	}
 	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"list_assets"}); err != nil {
-		log.Printf("[planner] list_assets 默认绑定失败: %v", err)
+		log.Printf("[planner] falha na vinculação padrão de list_assets: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -1141,11 +1141,11 @@ func (s *Server) seedCompanyScopeRebind() {
 		return
 	}
 	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"add_company_scope"}); err != nil {
-		log.Printf("[planner] add_company_scope 默认绑定失败: %v", err)
+		log.Printf("[planner] falha na vinculação padrão de add_company_scope: %v", err)
 		return
 	}
 	if err := s.m.pg.RemoveAgentFromTool("worker", "add_company_scope"); err != nil {
-		log.Printf("[worker] add_company_scope 解绑失败: %v", err)
+		log.Printf("[worker] falha ao desvincular add_company_scope: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -1172,7 +1172,7 @@ func (s *Server) seedWorkerReadToolsUnbind() {
 		"list_facts", "list_companies", "list_worker_traces",
 	} {
 		if err := s.m.pg.RemoveAgentFromTool("worker", k); err != nil {
-			log.Printf("[worker] %s 从 worker 解绑失败: %v", k, err)
+			log.Printf("[worker] falha ao desvincular %s de worker: %v", k, err)
 			return // 出错则不落 flag，下次启动重试
 		}
 	}
@@ -1193,7 +1193,7 @@ func (s *Server) seedWorkerReadbackRebind() {
 	if err := s.m.pg.AddAgentToToolBinding("worker", []string{
 		"search_all_worker_traces", "get_worker_trace", "node_detail",
 	}); err != nil {
-		log.Printf("[worker] 回看/详情工具补绑失败: %v", err)
+		log.Printf("[worker] falha ao revincular ferramentas de consulta/detalhe ao worker: %v", err)
 		return // 出错则不落 flag，下次启动重试
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -1216,7 +1216,7 @@ func (s *Server) seedAutoDefaultBindings() {
 	// 资产工具：Auto 操作平台常要看/登记资产、管理公司范围。
 	keys = append(keys, "insert_assets", "add_company_scope", "list_assets")
 	if err := s.m.pg.AddAgentToToolBinding("auto", keys); err != nil {
-		log.Printf("[auto] 默认绑定失败: %v", err)
+		log.Printf("[auto] falha na vinculação padrão: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -1231,11 +1231,11 @@ func (s *Server) seedTaskReopenBindings() {
 		return
 	}
 	if err := s.m.pg.AddAgentToToolBinding("auto", []string{"resume_task", "set_task_goals", "add_task_intent"}); err != nil {
-		log.Printf("[auto] 任务重开/操舵工具默认绑定失败: %v", err)
+		log.Printf("[auto] falha na vinculação padrão das ferramentas de reabertura/direcionamento de tarefa: %v", err)
 		return
 	}
 	if err := s.m.pg.AddAgentToToolBinding("mainagent", []string{"resume_task"}); err != nil {
-		log.Printf("[mainagent] resume_task 默认绑定失败: %v", err)
+		log.Printf("[mainagent] falha na vinculação padrão de resume_task: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")

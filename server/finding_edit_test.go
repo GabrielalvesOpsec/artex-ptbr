@@ -30,15 +30,15 @@ func TestReportExportsIncludeFindingRemark(t *testing.T) {
 	}
 
 	combined := report.FindingsMarkdown([]*db.DBFinding{f}, now)
-	if !strings.Contains(combined, "**备注：**\n\n已与业务确认，本周五前修复") {
+	if !strings.Contains(combined, "**Observações:**\n\n已与业务确认，本周五前修复") {
 		t.Fatalf("combined markdown missing remark:\n%s", combined)
 	}
 	single := report.SingleFindingMarkdown(f, now)
-	if !strings.Contains(single, "## 备注\n\n已与业务确认，本周五前修复") {
+	if !strings.Contains(single, "## Observações\n\n已与业务确认，本周五前修复") {
 		t.Fatalf("single markdown missing remark:\n%s", single)
 	}
 	csvOut := string(report.FindingsCSV([]*db.DBFinding{f}))
-	if !strings.Contains(csvOut, "备注") || !strings.Contains(csvOut, "已与业务确认，本周五前修复") {
+	if !strings.Contains(csvOut, "Observações") || !strings.Contains(csvOut, "已与业务确认，本周五前修复") {
 		t.Fatalf("csv missing remark:\n%s", csvOut)
 	}
 }

@@ -141,16 +141,17 @@ func compactionConfig(windowTokens int) *compaction.Config {
 
 // FromEnv resolves the LLM provider config:
 //
-//	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|gemini (default: inferred from keys)
+//	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|gemini|nvidia (default: inferred from keys)
 //	ARTEX_LLM_MODEL    = model id        (default: per provider)
 //	ARTEX_LLM_BASE_URL = endpoint        (optional)
 //	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
-//	ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY = credentials
+//	ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / NVIDIA_API_KEY = credentials
 func FromEnv() (Config, bool) {
 	prov := os.Getenv("ARTEX_LLM_PROVIDER")
 	anthKey := os.Getenv("ANTHROPIC_API_KEY")
 	oaiKey := os.Getenv("OPENAI_API_KEY")
 	geminiKey := os.Getenv("GEMINI_API_KEY")
+	nvidiaKey := os.Getenv("NVIDIA_API_KEY")
 	if geminiKey == "" {
 		geminiKey = os.Getenv("GOOGLE_API_KEY")
 	}
@@ -163,6 +164,8 @@ func FromEnv() (Config, bool) {
 			prov = "openai"
 		case geminiKey != "":
 			prov = "gemini"
+		case nvidiaKey != "":
+			prov = "nvidia"
 		default:
 			return Config{}, false
 		}
@@ -194,6 +197,16 @@ func FromEnv() (Config, bool) {
 		c.APIKey = geminiKey
 		if c.Model == "" {
 			c.Model = defaultGeminiModel
+		}
+	case "nvidia":
+		// NVIDIA NIM / API Catalog é compatível com o formato OpenAI Chat Completions.
+		// Consistente com ConfigFrom(): não impõe modelo padrão EOL (meta/llama-3.1-8b-instruct
+		// retorna 410 Gone); o usuário informa o modelo via ARTEX_LLM_MODEL.
+		c.Format = llm.FormatOpenAI
+		c.APIKey = nvidiaKey
+		c.BaseURL = strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(c.BaseURL), "/chat/completions"), "/")
+		if c.BaseURL == "" {
+			c.BaseURL = "https://integrate.api.nvidia.com/v1"
 		}
 	default:
 		c.Format = llm.FormatAnthropic
@@ -246,6 +259,15 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		if c.Model == "" {
 			c.Model = defaultGeminiModel
 		}
+	case "nvidia":
+		// NVIDIA NIM / API Catalog é compatível com o formato OpenAI Chat Completions.
+		// Nenhum modelo padrão é imposto: meta/llama-3.1-8b-instruct atingiu end-of-life (410 Gone).
+		// O usuário deve informar um modelo válido da NVIDIA (ex: nvidia/nemotron-*-instruct).
+		c.Format = llm.FormatOpenAI
+		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/chat/completions"), "/")
+		if c.BaseURL == "" {
+			c.BaseURL = "https://integrate.api.nvidia.com/v1"
+		}
 	default:
 		c.Format = llm.FormatAnthropic
 		// provider appends "/v1/messages".
@@ -293,7 +315,7 @@ func (c Config) NewProvider() (llm.Provider, error) {
 // sharing a profile must retain the same limiter outside their provider cache.
 func (c Config) NewProviderWithLimiter(limiter *RequestLimiter) (llm.Provider, error) {
 	if c.Jev {
-		return nil, fmt.Errorf("Jev System One 仅可用于拦截判定模型，不能作为聊天 provider")
+		return nil, fmt.Errorf("Jev System One só pode ser usado como modelo de julgamento de interceptação, não como provedor de chat")
 	}
 	client, err := quotaAwareHTTPClient(c.Proxy, c.SessionHeaderKey)
 	if err != nil {
@@ -471,12 +493,12 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey string) (*http.Client, error) 
 func logTestConnection(c Config, capt *llmrec.Capture) {
 	attempts := capt.Attempts()
 	if len(attempts) == 0 {
-		log.Printf("[llm-test] %s / %s @ %s — 未发出任何 HTTP 请求(配置解析或建连即失败)",
+		log.Printf("[llm-test] %s / %s @ %s — nenhuma requisição HTTP enviada (falha na configuração ou conexão)",
 			c.Provider(), c.Model, c.BaseURL)
 		return
 	}
 	for i, a := range attempts {
-		log.Printf("[llm-test] %s / %s @ %s — 尝试 %d/%d HTTP %d\n响应体: %s",
+		log.Printf("[llm-test] %s / %s @ %s — tentativa %d/%d HTTP %d\nCorpo da resposta: %s",
 			c.Provider(), c.Model, c.BaseURL, i+1, len(attempts), a.Status, clipBody(a.Body))
 	}
 }
@@ -486,11 +508,11 @@ func logTestConnection(c Config, capt *llmrec.Capture) {
 func clipBody(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return "(空)"
+		return "(vazio)"
 	}
 	const max = 4096
 	if len(s) > max {
-		return s[:max] + fmt.Sprintf("…(截断,共 %d 字节)", len(s))
+		return s[:max] + fmt.Sprintf("…(truncado, total de %d bytes)", len(s))
 	}
 	return s
 }
@@ -526,7 +548,7 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 		Provider:               prov,
 		Tools:                  []actool.CoreTool{},
 		DisableBackgroundTasks: true,
-		SystemPrompt:           []string{"你是连接测试。直接输出两个字符 OK 即可，不要思考、不要解释、不要别的。"},
+		SystemPrompt:           []string{"Você é um teste de conectividade. Responda apenas com os dois caracteres OK, sem explicações nem texto adicional."},
 		PermissionMode:         acperm.ModeBypass,
 		MaxTurns:               1,
 		MaxTokens:              8192,
@@ -541,7 +563,7 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 	// 测试却报成功——正是本项要消除的落差。没有可见正文一律判失败。
 	reply = strings.TrimSpace(reply)
 	if reply == "" {
-		return lat, "", fmt.Errorf("模型无回复内容（请求已通，但未返回任何文本）")
+		return lat, "", fmt.Errorf("modelo sem conteúdo na resposta (requisição aceita, mas nenhum texto foi retornado)")
 	}
 	return lat, reply, nil
 }

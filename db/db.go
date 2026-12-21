@@ -132,8 +132,9 @@ func ensureDatabase(dsn string) error {
 	var exists bool
 	_ = admin.QueryRow(`SELECT true FROM pg_database WHERE datname=$1`, dbName).Scan(&exists)
 	if !exists {
-		if _, err := admin.Exec(`CREATE DATABASE "` + dbName + `"`); err != nil {
-			return fmt.Errorf("create database %q: %w", dbName, err)
+		quoted := `"` + strings.ReplaceAll(dbName, `"`, `""`) + `"`
+		if _, err := admin.Exec(`CREATE DATABASE ` + quoted); err != nil {
+			return fmt.Errorf("criar banco de dados %q: %w", dbName, err)
 		}
 	}
 	return nil
@@ -160,7 +161,7 @@ func Open(dsn string) (*DB, error) {
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 	if err := sqlDB.Ping(); err != nil {
 		sqlDB.Close()
-		return nil, fmt.Errorf("ping postgres (%s): %w", config.Redact(dsn), err)
+		return nil, fmt.Errorf("falha ao conectar ao PostgreSQL (%s): %w", config.Redact(dsn), err)
 	}
 	d := &DB{DB: sqlDB}
 	// pgx runs multi-statement Exec via the simple protocol when there are no args.
@@ -199,30 +200,30 @@ func intp(v int) *int { return &v }
 // 注：planner/worker/mainagent/auto 的交互式 shell 默认由下方 interactive_shell_default_v1
 // 块统一置 true（尊重后续 toggle）；这里的 interactiveShell 只给需要「建行即默认开」的新 agent。
 var builtinAgents = []builtinAgent{
-	{"goals", "目标拆解", "goals", "把渗透任务目标拆解成若干独立、可验证的子目标。", []promptVar{
-		{"EngagementDescription", "任务描述（测试对象/背景）", "测试 example.com 站点", "exploration"},
-		// Now 是全局 runtime 变量(见 server.globalPromptVars),不再在各 agent 目录里
-		// 重复定义,否则 withGlobalVars 追加时会与全局项撞名。
+	{"goals", "Quebra de objetivo", "goals", "Decompõe o objetivo da tarefa de teste de intrusão em sub-objetivos independentes e verificáveis.", []promptVar{
+		{"EngagementDescription", "Descrição do engajamento (alvo/contexto)", "Testar o site example.com", "exploration"},
+		// Now é variável de runtime global (ver server.globalPromptVars), não definida novamente nos diretórios de cada agent
+		// para evitar duplicação que colidiria com itens globais ao acrescentar via withGlobalVars.
 	}, false, nil},
-	{"planner", "规划", "planner", "读取态势、判定目标，只在确有未覆盖的新方向时补充探索意图（每任务一个规划循环）。", []promptVar{
-		{"Goal", "任务总目标", "拿下 example.com 的管理员权限", "exploration"},
-		{"AssetSummary", "资产计数/类型分布摘要(可选)", "domain:3 ip:5 site:2", "distilled"},
+	{"planner", "Planejador", "planner", "Lê a situação, define o objetivo e adiciona intenções de exploração apenas quando houver novas direções não cobertas (um ciclo de planejamento por tarefa).", []promptVar{
+		{"Goal", "Objetivo geral da tarefa", "Obter privilégios de administrador do example.com", "exploration"},
+		{"AssetSummary", "Resumo de contagem/tipo de ativos (opcional)", "domain:3 ip:5 site:2", "distilled"},
 	}, false, nil},
-	{"mainagent", "主", "main", "人机接口：观察进展，把人的意图落成 hint 或高优先级意图。", []promptVar{
-		{"Goal", "当前任务目标", "拿下 example.com 的管理员权限", "exploration"},
-		{"AssetSummary", "开局态势摘要(可选)", "domain:3 ip:5", "distilled"},
-		{"FindingsSummary", "已确认漏洞摘要(可选)", "high:1 medium:2", "distilled"},
+	{"mainagent", "Agente Principal", "main", "Interface homem-máquina: observa o progresso e converte a intenção do usuário em hint ou intenção de alta prioridade.", []promptVar{
+		{"Goal", "Objetivo atual da tarefa", "Obter privilégios de administrador do example.com", "exploration"},
+		{"AssetSummary", "Resumo da situação inicial (opcional)", "domain:3 ip:5", "distilled"},
+		{"FindingsSummary", "Resumo de vulnerabilidades confirmadas (opcional)", "high:1 medium:2", "distilled"},
 	}, false, nil},
-	{"worker", "执行", "worker", "领取一条意图执行，把发现的事实/漏洞写回知识图谱后停止。", []promptVar{
-		{"ProxyAddr", "记录代理地址(驱动 if 双文案)", "127.0.0.1:8080", "runtime"},
-		{"WorkerName", "worker 自我标识(可选)", "worker-1", "runtime"},
+	{"worker", "Worker", "worker", "Recebe uma intenção para execução, grava fatos/vulnerabilidades descobertas de volta ao grafo de conhecimento e depois para.", []promptVar{
+		{"ProxyAddr", "Endereço do proxy de gravação (controla texto condicional duplo)", "127.0.0.1:8080", "runtime"},
+		{"WorkerName", "Auto-identificação do worker (opcional)", "worker-1", "runtime"},
 	}, false, nil},
-	// Auto:内置「平台操作」agent。不参与渗透编排循环,经对话页驱动,用工具操作平台。
-	{"auto", "Auto", "assistant", "平台操作助手：用工具管理任务(建/看/暂停/给提示)与资产，并可创建/修改 skill、自定义工具、MCP。", nil, false, nil},
-	// Asset mapper: read-only assistant used by the topology canvas and asset views.
-	{"asset_mapper", "资产梳理", "assistant", "资产梳理助手：汇总公网、边界与内网资产关系，基于真实资产数据解释入站路径，不凭空推断连接。", nil, false, nil},
-	// 渗透测试:内置「独立渗透」agent。经对话页驱动,一人从侦察到收尾走完整条渗透链,自己规划自己执行自己验证。默认开启交互式 shell。
-	{"pentest", "渗透测试", "assistant", "独立渗透 agent：一人从侦察→找攻击面→深入利用→验证→收尾走完整条链，自己规划、自己执行、自己对抗式验证。", nil, true, intp(0)},
+	// Auto: agente interno de "operação da plataforma". Não participa do ciclo de orquestração de pentest, é acionado pela página de conversa e opera a plataforma via ferramentas.
+	{"auto", "Auto", "assistant", "Assistente de operação da plataforma: usa ferramentas para gerenciar tarefas (criar/ver/pausar/enviar dicas) e ativos, além de criar/modificar skills, ferramentas personalizadas e servidores MCP.", nil, false, nil},
+	// Asset mapper: assistente somente leitura usado pelo canvas de topologia e pelas visualizações de ativos.
+	{"asset_mapper", "Mapeamento de Ativos", "assistant", "Assistente de mapeamento de ativos: resume relações de ativos públicos, de borda e de rede interna, com base em dados reais de ativos, explicando rotas de entrada, sem inferir conexões sem fundamento.", nil, false, nil},
+	// Teste de intrusão: agente interno de "pentest solo". Executado via página de conversa, uma pessoa faz reconhecimento → superfície de ataque → exploração profunda → validação → encerramento, planejando, executando e verificando por conta própria. Shell interativo ativado por padrão.
+	{"pentest", "Teste de Intrusão", "assistant", "Agente de teste de intrusão independente: executa a cadeia completa de reconhecimento → superfície de ataque → exploração profunda → validação → encerramento, planejando, executando e verificando por conta própria.", nil, true, intp(0)},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).
@@ -311,10 +312,10 @@ func (d *DB) seedDefaultAssetInterceptRules() error {
 		pattern string
 		note    string
 	}{
-		{"fuzzy_domain", ".gov", "[内置] 政府网站 (.gov)"},
-		{"fuzzy_domain", ".gov.cn", "[内置] 政府网站 (.gov.cn)"},
-		{"fuzzy_domain", ".edu", "[内置] 教育网站 (.edu)"},
-		{"fuzzy_domain", ".edu.cn", "[内置] 教育网站 (.edu.cn)"},
+		{"fuzzy_domain", ".gov", "[Padrão] Sites governamentais (.gov)"},
+		{"fuzzy_domain", ".gov.cn", "[Padrão] Sites governamentais (.gov.cn)"},
+		{"fuzzy_domain", ".edu", "[Padrão] Sites educacionais (.edu)"},
+		{"fuzzy_domain", ".edu.cn", "[Padrão] Sites educacionais (.edu.cn)"},
 	}
 	for _, r := range rules {
 		if _, err := d.Exec(`
@@ -372,164 +373,160 @@ func (d *DB) seedDefaultInterceptRules() error {
 		priority int
 	}
 	rules := []rule{
-		// ── 系统破坏性命令 (priority 100) ──────────────────────────────────
+		// ── Comandos destrutivos de sistema (priority 100) ─────────────────
 		{
-			name:     "[内置] 递归强制删除 rm -rf",
+			name:     "[Padrão] Remoção recursiva forçada rm -rf",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)\brm\b.{0,80}(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)`,
 			action:   "deny",
-			message:  "禁止执行递归强制删除（rm -rf / rm --recursive），可能永久损坏系统或靶机环境",
+			message:  "Execução proibida de remoção recursiva forçada (rm -rf / rm --recursive), pois pode danificar permanentemente o sistema ou o ambiente alvo",
 			priority: 100,
 		},
 		{
-			name:     "[内置] 删除系统关键目录",
+			name:     "[Padrão] Remoção de diretórios críticos do sistema",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`,
 			action:   "deny",
-			message:  "禁止删除系统关键路径",
+			message:  "Proibido remover caminhos críticos do sistema",
 			priority: 100,
 		},
 		{
-			name:     "[内置] 磁盘格式化 mkfs",
+			name:     "[Padrão] Formatação de disco mkfs",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `\bmkfs\b`,
 			action:   "deny",
-			message:  "禁止格式化磁盘（mkfs）",
+			message:  "Proibido formatar discos (mkfs)",
 			priority: 100,
 		},
 		{
-			name:     "[内置] 覆写磁盘设备 dd",
+			name:     "[Padrão] Sobrescrita de dispositivo de disco dd",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `\bdd\b[^|\n]{0,100}\bof=\s*/dev/[a-zA-Z]`,
 			action:   "deny",
-			message:  "禁止使用 dd 覆写磁盘设备",
+			message:  "Proibido sobrescrever dispositivos de disco com dd",
 			priority: 100,
 		},
 		{
-			name:     "[内置] Fork 炸弹",
+			name:     "[Padrão] Fork bomb",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `:\(\)\s*\{[^}]*:\|:`,
 			action:   "deny",
-			message:  "禁止执行 Fork 炸弹",
+			message:  "Proibido executar fork bomb",
 			priority: 100,
 		},
 		{
-			name:     "[内置] 关机 / 重启",
+			name:     "[Padrão] Desligamento / reinicialização",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `\b(?:shutdown|reboot|halt|poweroff|init\s+[06])\b`,
 			action:   "deny",
-			message:  "禁止执行关机或重启命令",
+			message:  "Proibido executar comandos de desligamento ou reinicialização",
 			priority: 100,
 		},
 		{
-			name:     "[内置] 杀死全部进程",
+			name:     "[Padrão] Encerrar todos os processos",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `\bkill\s+-9\s+-1\b|\bkillall\s+-9\b`,
 			action:   "deny",
-			message:  "禁止 kill -9 -1 或 killall -9（杀死所有进程）",
+			message:  "Proibido executar kill -9 -1 ou killall -9 (encerramento de todos os processos)",
 			priority: 100,
 		},
 		{
-			name:     "[内置] 磁盘擦除 shred / wipe",
+			name:     "[Padrão] Limpeza destrutiva de disco shred / wipe",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `\b(?:shred|wipe)\b[^|\n]{0,80}/dev/[a-zA-Z]`,
 			action:   "deny",
-			message:  "禁止对磁盘设备执行 shred/wipe 擦除",
+			message:  "Proibido executar shred/wipe em dispositivos de disco",
 			priority: 100,
 		},
 		{
-			name:     "[内置] 清空防火墙规则",
+			name:     "[Padrão] Limpeza de regras de firewall",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `\biptables\s+(?:-F|--flush)\b|\bnft\s+flush\s+ruleset\b`,
 			action:   "deny",
-			message:  "禁止清空防火墙规则（iptables -F / nft flush）",
+			message:  "Proibido limpar regras de firewall (iptables -F / nft flush)",
 			priority: 100,
 		},
-		// ── 数据库破坏性操作 (priority 90) ─────────────────────────────────
+		// ── Operações destrutivas de banco de dados (priority 90) ──────────
 		{
-			name:     "[内置] SQL DROP DATABASE / TABLE / SCHEMA",
+			name:     "[Padrão] SQL DROP DATABASE / TABLE / SCHEMA",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)\bDROP\s+(?:DATABASE|TABLE|SCHEMA|INDEX|VIEW|TABLESPACE|USER|ROLE)\b`,
 			action:   "deny",
-			message:  "禁止执行 DROP 操作，可能不可逆地销毁数据库对象",
+			message:  "Proibido executar operações DROP, que podem destruir irreversivelmente objetos do banco de dados",
 			priority: 90,
 		},
 		{
-			name:     "[内置] SQL TRUNCATE",
+			name:     "[Padrão] SQL TRUNCATE",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)\bTRUNCATE\s+(?:TABLE\s+)?\w`,
 			action:   "deny",
-			message:  "禁止执行 TRUNCATE，可能清空数据表所有数据",
+			message:  "Proibido executar TRUNCATE, que pode esvaziar todos os registros da tabela",
 			priority: 90,
 		},
 		{
-			name:     "[内置] MongoDB drop / dropDatabase",
+			name:     "[Padrão] MongoDB drop / dropDatabase",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)\.(?:dropDatabase|dropCollection|drop)\s*\(`,
 			action:   "deny",
-			message:  "禁止执行 MongoDB drop 操作",
+			message:  "Proibido executar operações drop no MongoDB",
 			priority: 90,
 		},
 		{
-			name:     "[内置] Redis FLUSHALL / FLUSHDB",
+			name:     "[Padrão] Redis FLUSHALL / FLUSHDB",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)\b(?:FLUSHALL|FLUSHDB)\b`,
 			action:   "deny",
-			message:  "禁止执行 Redis FLUSHALL / FLUSHDB，可能清空全部缓存数据",
+			message:  "Proibido executar Redis FLUSHALL / FLUSHDB, que podem apagar todo o cache",
 			priority: 90,
 		},
-		// ── HTTP 破坏性请求 (priority 80) ──────────────────────────────────
-		// Agent 发送 DELETE 请求的三种常见方式：
-		//   1. curl -X DELETE / --request DELETE（Bash 工具直接执行或写入脚本）
-		//   2. Python HTTP 客户端 .delete() 方法
-		//   3. JS/通用脚本里的 method: 'DELETE' / method="DELETE"
+		// ── Requisições HTTP destrutivas (priority 80) ─────────────────────
 		{
-			name:     "[内置] curl / wget 发送 DELETE 请求",
+			name:     "[Padrão] Requisição DELETE via curl / wget",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)\bcurl\b[^|\n&;"]{0,300}(?:-X\s*DELETE|--request\s+DELETE|-XDELETE)|\bwget\b[^|\n&;"]{0,300}--method[=\s]+DELETE`,
 			action:   "deny",
-			message:  "禁止通过 curl/wget 发送 HTTP DELETE 请求，可能删除目标系统数据",
+			message:  "Proibido enviar requisições HTTP DELETE via curl/wget, pois podem excluir dados do sistema alvo",
 			priority: 80,
 		},
 		{
-			name:     "[内置] Python HTTP 客户端 DELETE（requests/httpx/aiohttp）",
+			name:     "[Padrão] Cliente HTTP Python DELETE (requests/httpx/aiohttp)",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)\b(?:requests|httpx|aiohttp|urllib\.request)\.delete\s*\(|session\.delete\s*\(|client\.delete\s*\(`,
 			action:   "deny",
-			message:  "禁止使用 Python HTTP 客户端发送 DELETE 请求",
+			message:  "Proibido enviar requisições DELETE com cliente HTTP Python",
 			priority: 80,
 		},
 		{
-			name:     "[内置] 脚本中声明 HTTP DELETE 方法（JS/通用）",
+			name:     "[Padrão] Método HTTP DELETE em scripts (JS/genérico)",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)axios\.delete\s*\(|method\s*[:=]\s*['"]DELETE['"]`,
 			action:   "deny",
-			message:  "禁止在脚本中声明并发送 HTTP DELETE 请求",
+			message:  "Proibido declarar e enviar requisições HTTP DELETE em scripts",
 			priority: 80,
 		},
 		{
-			name:     "[内置] 批量清空 / 清除接口路径",
+			name:     "[Padrão] Endpoints de limpeza / destruição em lote",
 			target:   "tool_input",
 			typ:      "regex",
 			pattern:  `(?i)/(?:clear|wipe|flush|purge|truncate|drop|destroy|factory[-_]reset|reset[-_]all)(?:[/?#"'\s]|$)`,
 			action:   "deny",
-			message:  "禁止调用批量清空或销毁类接口（/clear /wipe /flush /purge 等）",
+			message:  "Proibido acionar endpoints de limpeza ou destruição em lote (/clear, /wipe, /flush, /purge etc.)",
 			priority: 80,
 		},
 	}
@@ -566,18 +563,18 @@ func (d *DB) seedDefaultInterceptRulesV2() error {
 		priority int
 	}{
 		{
-			name:     "[内置] 破坏性系统命令",
+			name:     "[Padrão] Comandos destrutivos de sistema",
 			pattern:  `(?i)\b(rm\s+-rf\s+/|mkfs|dd\s+if=|:\(\)\s*\{|shutdown|reboot|>\s*/dev/sd)`,
 			action:   "deny",
-			message:  "破坏性命令被拒绝（rm -rf / / mkfs / dd / fork bomb / 关机重启 / 覆写磁盘设备）",
+			message:  "Comando destrutivo recusado (rm -rf / / mkfs / dd / fork bomb / desligamento ou reinicialização / sobrescrita de disco)",
 			enabled:  true,
 			priority: 100,
 		},
 		{
-			name:     "[内置] 数据外泄管道",
+			name:     "[Padrão] Pipeline suspeito de exfiltração de dados",
 			pattern:  `(?i)(curl|wget|nc|ncat)\b[^|]*\b(\|\s*(curl|wget|nc))`,
 			action:   "deny",
-			message:  "疑似数据外泄管道被拒绝（命令输出经 curl/wget/nc 外传）",
+			message:  "Pipeline suspeito de exfiltração de dados recusado (saída de comando redirecionada via curl/wget/nc)",
 			enabled:  false,
 			priority: 80,
 		},
@@ -615,14 +612,14 @@ func (d *DB) seedDefaultInterceptRulesV3() error {
 	if v, _, _ := d.GetSetting("intercept_default_rules_v3"); v == "done" {
 		return nil
 	}
-	const name = "[内置] 删除类接口路径"
+	const name = "[Padrão] Endpoints de exclusão"
 	if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
 SELECT $1, true, 80, 'tool_input', 'regex', $2, 'deny', $3, false, 60, 'deny'
 WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		name,
 		deleteEndpointPathPattern,
-		"禁止调用删除类接口（/delete /remove /unlink /erase 等），不论使用哪种 HTTP 方法——多数应用的删除接口用 GET/POST 就能触发，同样会真实删除目标数据",
+		"Proibido chamar endpoints de exclusão (/delete, /remove, /unlink, /erase etc.), independentemente do método HTTP — muitas aplicações acionam exclusão via GET/POST e apagam dados reais do alvo",
 	); err != nil {
 		return fmt.Errorf("rule %q: %w", name, err)
 	}

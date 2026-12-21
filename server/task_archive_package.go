@@ -503,7 +503,7 @@ func stageTaskArchivePackageDelete(archivePath string, archiveID int64) (string,
 	staged := archivePath + fmt.Sprintf(".deleting-%d", archiveID)
 	if _, err := os.Lstat(staged); err == nil {
 		if _, originalErr := os.Lstat(archivePath); originalErr == nil {
-			return staged, false, errors.New("归档包原文件和删除暂存文件同时存在")
+			return staged, false, errors.New("o arquivo original do pacote de arquivo morto e o arquivo temporário de exclusão existem simultaneamente")
 		} else if !os.IsNotExist(originalErr) {
 			return staged, false, originalErr
 		}
@@ -583,7 +583,7 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 			// 不跟随符号链接（lstat，不越出目录树），避免 tar.FileInfoHeader 对 socket
 			// 报错或 os.Open 对 FIFO 阻塞，也不写入不支持的条目；符号链接指向树内时目标
 			// 文件本身仍会被单独遍历归档。
-			log.Printf("[task-archive] 跳过%s（归档不支持，不影响其它文件）：%s", unsupportedArchiveEntryKind(info.Mode()), filepath.ToSlash(relative))
+			log.Printf("[task-archive] ignorando %s (não suportado pelo arquivamento; não afeta outros arquivos): %s", unsupportedArchiveEntryKind(info.Mode()), filepath.ToSlash(relative))
 			return nil
 		}
 		header, err := tar.FileInfoHeader(info, "")
@@ -643,15 +643,15 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 func unsupportedArchiveEntryKind(mode fs.FileMode) string {
 	switch {
 	case mode&fs.ModeSymlink != 0:
-		return "符号链接"
+		return "link simbólico"
 	case mode&fs.ModeSocket != 0:
 		return "Unix socket"
 	case mode&fs.ModeNamedPipe != 0:
-		return "命名管道"
+		return "pipe nomeado"
 	case mode&fs.ModeDevice != 0:
-		return "设备文件"
+		return "arquivo de dispositivo"
 	default:
-		return fmt.Sprintf("特殊文件(%s)", mode.Type())
+		return fmt.Sprintf("arquivo especial (%s)", mode.Type())
 	}
 }
 
