@@ -75,13 +75,14 @@ export function SessionSandboxControl({
   running: boolean;
 }) {
   const { locale } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
 
   const scope = sandboxScope === "task" ? "task" : "session";
   const ownerID = sandboxOwnerId ?? `conv-${conversationId}`;
   const taskBound = scope === "task";
   const boxZh = taskBound ? "任务沙箱" : "会话沙箱";
   const boxEn = taskBound ? "Task sandbox" : "Session sandbox";
+  const boxPt = taskBound ? "Sandbox da tarefa" : "Sandbox da sessão";
   const [open, setOpen] = React.useState(false);
   const [info, setInfo] = React.useState<SandboxContainerInfo | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -185,7 +186,7 @@ export function SessionSandboxControl({
       const res = await api.startSandboxContainer(scope, ownerID);
       reqSeqRef.current += 1;
       setInfo(res);
-      toast.success(tInline(`${boxZh}容器已启动`, `${boxEn} container started`));
+      toast.success(tInline(`${boxZh}容器已启动`, `${boxEn} container started`, `Contêiner de ${boxPt.toLowerCase()} iniciado`));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -199,7 +200,7 @@ export function SessionSandboxControl({
       const res = await api.stopSandboxContainer(scope, ownerID);
       reqSeqRef.current += 1;
       setInfo(res);
-      toast.success(tInline(`${boxZh}容器已停止（内存已释放）`, `${boxEn} container stopped`));
+      toast.success(tInline(`${boxZh}容器已停止（内存已释放）`, `${boxEn} container stopped`, `Contêiner de ${boxPt.toLowerCase()} parado`));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -218,8 +219,8 @@ export function SessionSandboxControl({
       setInfo(res);
       toast.success(
         wipe
-          ? tInline(`${boxZh}已重建并清空工作区`, `${boxEn} recreated with clean workspace`)
-          : tInline(`${boxZh}已重建（工作区文件已保留）`, `${boxEn} recreated`),
+          ? tInline(`${boxZh}已重建并清空工作区`, `${boxEn} recreated with clean workspace`, `${boxPt} recriado com espaço de trabalho limpo`)
+          : tInline(`${boxZh}已重建（工作区文件已保留）`, `${boxEn} recreated`, `${boxPt} recriado`),
       );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -234,7 +235,7 @@ export function SessionSandboxControl({
     try {
       await api.removeSandboxContainer(scope, ownerID);
       await fetchInfo(false);
-      toast.success(tInline(`${boxZh}容器已删除（工作区文件已保留）`, `${boxEn} container removed`));
+      toast.success(tInline(`${boxZh}容器已删除（工作区文件已保留）`, `${boxEn} container removed`, `Contêiner de ${boxPt.toLowerCase()} removido`));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {

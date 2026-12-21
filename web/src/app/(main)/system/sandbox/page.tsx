@@ -86,7 +86,7 @@ function fmtCreatedAt(iso?: string): string {
 
 export default function SandboxPage() {
   const { locale } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
 
   const [status, setStatus] = React.useState<SandboxGlobalStatus | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -242,7 +242,7 @@ export default function SandboxPage() {
     setBusyKey(key);
     try {
       await api.startSandboxContainer(c.scope, c.owner_id);
-      toast.success(tInline(`容器 ${key} 已启动`, `Container ${key} started`));
+      toast.success(tInline(`容器 ${key} 已启动`, `Container ${key} started`, `Contêiner ${key} iniciado`));
       await load(true);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -256,7 +256,7 @@ export default function SandboxPage() {
     setBusyKey(key);
     try {
       await api.stopSandboxContainer(c.scope, c.owner_id);
-      toast.success(tInline(`容器 ${key} 已停止（内存已释放）`, `Container ${key} stopped`));
+      toast.success(tInline(`容器 ${key} 已停止（内存已释放）`, `Container ${key} stopped`, `Contêiner ${key} parado (memória liberada)`));
       await load(true);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -288,8 +288,8 @@ export default function SandboxPage() {
       });
       toast.success(
         clearWs
-          ? tInline(`容器 ${key} 已重建并清空工作区`, `Container ${key} recreated with clean workspace`)
-          : tInline(`容器 ${key} 已重建（工作区文件已保留）`, `Container ${key} recreated`),
+          ? tInline(`容器 ${key} 已重建并清空工作区`, `Container ${key} recreated with clean workspace`, `Contêiner ${key} recriado com espaço de trabalho limpo`)
+          : tInline(`容器 ${key} 已重建（工作区文件已保留）`, `Container ${key} recreated`, `Contêiner ${key} recriado`),
       );
       await load(true);
     } catch (e) {
@@ -307,7 +307,7 @@ export default function SandboxPage() {
     setBusyKey(key);
     try {
       await api.removeSandboxContainer(c.scope, c.owner_id);
-      toast.success(tInline(`容器 ${key} 已删除`, `Container ${key} removed`));
+      toast.success(tInline(`容器 ${key} 已删除`, `Container ${key} removed`, `Contêiner ${key} removido`));
       await load(true);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -320,7 +320,13 @@ export default function SandboxPage() {
     setPruning(true);
     try {
       const r = await api.pruneSandboxContainers();
-      toast.success(tInline(`已清理 ${r.removed} 个已停止的沙箱容器`, `Removed ${r.removed} stopped sandbox container(s)`));
+      toast.success(
+        tInline(
+          `已清理 ${r.removed} 个已停止的沙箱容器`,
+          `Removed ${r.removed} stopped sandbox container(s)`,
+          `${r.removed} ${r.removed === 1 ? "contêiner sandbox parado removido" : "contêineres sandbox parados removidos"}`,
+        ),
+      );
       await load(true);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -387,6 +393,7 @@ export default function SandboxPage() {
                 ? tInline(
                     `统一管理所有任务与对话的隔离容器生命周期与资源占用（隔离网络：${status.network}，已禁用容器间互通）。`,
                     `Manage lifecycle and resource usage for isolated task and chat containers (network: ${status.network}, ICC disabled).`,
+                    `Gerencie o ciclo de vida e o uso de recursos dos contêineres isolados de tarefas e chats (rede: ${status.network}, comunicação entre contêineres desativada).`,
                   )
                 : tInline(
                     "当前为本地执行模式，请按下方命令在宿主机升级至沙箱隔离版以启用任务与对话级容器隔离。",
@@ -415,7 +422,7 @@ export default function SandboxPage() {
                 <Trash2Icon className="mr-1.5 size-3.5" />
                 {pruning
                   ? tInline("清理中…", "Pruning…")
-                  : tInline(`清理已停止 (${stoppedContainers.length})`, `Prune Stopped (${stoppedContainers.length})`)}
+                  : tInline(`清理已停止 (${stoppedContainers.length})`, `Prune Stopped (${stoppedContainers.length})`, `Limpar parados (${stoppedContainers.length})`)}
               </Button>
             </>
           ) : null}
@@ -641,7 +648,7 @@ export default function SandboxPage() {
               </CardDescription>
               <CardTitle className="text-2xl tabular-nums">{fmtBytes(totalMemUsage)}</CardTitle>
               <div className="truncate text-[11px] text-muted-foreground">
-                {tInline(`单容器上限 ${status.memory_mb} MiB`, `Cap ${status.memory_mb} MiB / container`)}
+                {tInline(`单容器上限 ${status.memory_mb} MiB`, `Cap ${status.memory_mb} MiB / container`, `Limite de ${status.memory_mb} MiB / contêiner`)}
               </div>
             </CardHeader>
           </Card>
@@ -654,7 +661,7 @@ export default function SandboxPage() {
               </CardDescription>
               <CardTitle className="text-2xl tabular-nums">{totalCpu.toFixed(1)}%</CardTitle>
               <div className="truncate text-[11px] text-muted-foreground">
-                {tInline(`活跃执行 ${totalActiveRuns}`, `${totalActiveRuns} active run(s)`)}
+                {tInline(`活跃执行 ${totalActiveRuns}`, `${totalActiveRuns} active run(s)`, `${totalActiveRuns} ${totalActiveRuns === 1 ? "execução ativa" : "execuções ativas"}`)}
               </div>
             </CardHeader>
           </Card>
@@ -666,7 +673,7 @@ export default function SandboxPage() {
           <TabsList>
             <TabsTrigger value="containers" className="gap-1.5">
               <BoxIcon className="size-3.5" />
-              {tInline(`托管容器 (${containers.length})`, `Containers (${containers.length})`)}
+              {tInline(`托管容器 (${containers.length})`, `Containers (${containers.length})`, `Contêineres (${containers.length})`)}
             </TabsTrigger>
             <TabsTrigger value="settings" className="gap-1.5">
               <Settings2Icon className="size-3.5" />
@@ -1056,6 +1063,7 @@ export default function SandboxPage() {
                 ? tInline(
                     `任务 #${stopTarget.owner_id} 当前正在运行，停止容器 ${stopTarget.short_id || stopTarget.name} 会同时暂停该任务。工作区文件会保留。`,
                     `Task #${stopTarget.owner_id} is currently running. Stopping container ${stopTarget.short_id || stopTarget.name} will pause the task. Workspace files will be kept.`,
+                    `A tarefa #${stopTarget.owner_id} está em execução. Parar o contêiner ${stopTarget.short_id || stopTarget.name} pausará a tarefa. Os arquivos do espaço de trabalho serão mantidos.`,
                   )
                 : null}
             </AlertDialogDescription>
@@ -1088,10 +1096,12 @@ export default function SandboxPage() {
                   ? tInline(
                       `将暂停任务 #${recreateTarget.owner_id}，销毁旧容器并按最新镜像和配额重新创建。`,
                       `This will pause task #${recreateTarget.owner_id}, destroy the old container, and create a fresh one with the latest image and limits.`,
+                      `Isso pausará a tarefa #${recreateTarget.owner_id}, destruirá o contêiner antigo e criará um novo com a imagem e os limites mais recentes.`,
                     )
                   : tInline(
                       `将销毁容器 ${recreateTarget.scope}:${recreateTarget.owner_id} 并按最新镜像和配额重新创建启动。`,
                       `This will destroy container ${recreateTarget.scope}:${recreateTarget.owner_id} and start a fresh one with the latest image and limits.`,
+                      `Isso destruirá o contêiner ${recreateTarget.scope}:${recreateTarget.owner_id} e iniciará um novo com a imagem e os limites mais recentes.`,
                     )
                 : null}
             </AlertDialogDescription>
@@ -1135,10 +1145,12 @@ export default function SandboxPage() {
                   ? tInline(
                       `任务 #${removeTarget.owner_id} 正在运行，删除容器会同时暂停该任务并销毁容器层（宿主机工作区目录保留，下次执行时将自动新建容器）。`,
                       `Task #${removeTarget.owner_id} is running. Deleting will pause the task and remove the container (host workspace files are preserved).`,
+                      `A tarefa #${removeTarget.owner_id} está em execução. A exclusão pausará a tarefa e removerá o contêiner (os arquivos do espaço de trabalho no host serão preservados).`,
                     )
                   : tInline(
                       `确定彻底删除容器 ${removeTarget.scope}:${removeTarget.owner_id}（${removeTarget.short_id || removeTarget.name}）吗？宿主机工作区文件会保留，后续执行将按需重新创建。`,
                       `Remove container ${removeTarget.scope}:${removeTarget.owner_id} (${removeTarget.short_id || removeTarget.name})? Host workspace files are preserved.`,
+                      `Remover o contêiner ${removeTarget.scope}:${removeTarget.owner_id} (${removeTarget.short_id || removeTarget.name})? Os arquivos do espaço de trabalho no host serão preservados.`,
                     )
                 : null}
             </AlertDialogDescription>

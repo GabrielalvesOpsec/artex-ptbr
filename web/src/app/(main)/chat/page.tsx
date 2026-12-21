@@ -410,9 +410,12 @@ function DraftChat({
   const [sending, setSending] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
 
-  // default the agent to Auto once agents load.
+  // default the agent to Pentest (Teste de Intrusão) once agents load, falling back to Auto.
   React.useEffect(() => {
-    if (!agentKey && agents.some((a) => a.key === "auto")) setAgentKey("auto");
+    if (!agentKey) {
+      if (agents.some((a) => a.key === "pentest")) setAgentKey("pentest");
+      else if (agents.some((a) => a.key === "auto")) setAgentKey("auto");
+    }
   }, [agentKey, agents]);
 
   const agent = agents.find((a) => a.key === agentKey);
@@ -1311,7 +1314,10 @@ export default function ChatPage() {
   // conversation agents: custom agents + conversational built-ins (role=assistant,
   // e.g. Auto / 渗透测试). The orchestration built-ins (goals/planner/mainagent/worker)
   // are task-specific and stay hidden from the chat page.
-  const chatAgents = React.useMemo(() => agents.filter((a) => !a.builtin || a.role === "assistant"), [agents]);
+  const chatAgents = React.useMemo(
+    () => agents.filter((a) => !a.builtin || a.role === "assistant" || a.key === "pentest"),
+    [agents],
+  );
   const agentFilterOptions = React.useMemo(() => {
     const counts = new Map<string, number>();
     for (const conversation of convs) {

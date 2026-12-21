@@ -8,11 +8,14 @@ const fixedKeys = new Map(Object.entries(catalog).map(([key, pair]) => [pair[0],
 export function translateFixedUIText(text: string, ui: UITranslate): string {
   const key = fixedKeys.get(text);
   if (key) return ui(key);
-  const limit = /^máximo (\d+) caracteres$/.exec(text);
-  if (limit) return ui("screen.scopeCharacterLimit", { count: Number(limit[1]) });
+  const limit = /^(?:最多 (\d+) 个字符|(?:no )?m[áa]ximo (\d+) caracteres)$/i.exec(text.trim());
+  if (limit) return ui("screen.scopeCharacterLimit", { count: Number(limit[1] ?? limit[2]) });
   return text;
 }
 
 export function repeaterGroupLabel(group: { id: string; name: string }, ui: UITranslate): string {
-  return group.id === "default" && group.name === "Padrão" ? translateFixedUIText(group.name, ui) : group.name;
+  if (group.id === "default" && (group.name === "默认" || /^padr[ãa]o$/i.test(group.name.trim()))) {
+    return translateFixedUIText("默认", ui);
+  }
+  return group.name;
 }

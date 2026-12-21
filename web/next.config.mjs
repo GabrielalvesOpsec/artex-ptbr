@@ -36,53 +36,6 @@ function resolveBuildId() {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Security headers applied to all responses.
-  async headers() {
-    return [
-      {
-        source: "/:path*",
-        headers: [
-          {
-            key: "X-Frame-Options",
-            value: "DENY",
-          },
-          {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
-          },
-          {
-            key: "Referrer-Policy",
-            value: "strict-origin-when-cross-origin",
-          },
-          {
-            key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
-          },
-          {
-            key: "X-XSS-Protection",
-            value: "1; mode=block",
-          },
-        ],
-      },
-      {
-        source: "/api/:path*",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "no-store, no-cache, must-revalidate, proxy-revalidate",
-          },
-          {
-            key: "Pragma",
-            value: "no-cache",
-          },
-          {
-            key: "Expires",
-            value: "0",
-          },
-        ],
-      },
-    ];
-  },
   // 避免父目录的 lockfile 影响根目录推断及资源路径生成。
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
   reactCompiler: true,
@@ -101,22 +54,72 @@ const nextConfig = {
   ...(isExport
     ? {
         // 纯静态导出：无 Node 运行时；图片不经优化；每个路由产出 <route>/index.html。
+        // Em modo export (estático), headers() não é suportado pelo Next.js — o backend Go / Nginx serve os headers de segurança.
         output: "export",
         images: { unoptimized: true },
         trailingSlash: true,
       }
-    : isMock
-      ? {
-          // Vercel mock demo：无后端，不需要 /api 反代。
-          images: { unoptimized: true },
-        }
-      : {
-          // 开发：把 /api/* 反代到 Go 后端（默认 :8787，可用 AUTOPENTEST_API 覆盖）。
-          async rewrites() {
-            const backend = process.env.AUTOPENTEST_API ?? "http://localhost:8787";
-            return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
-          },
-        }),
+    : {
+        // Security headers applied to all responses in Next.js server/dev mode.
+        async headers() {
+          return [
+            {
+              source: "/:path*",
+              headers: [
+                {
+                  key: "X-Frame-Options",
+                  value: "DENY",
+                },
+                {
+                  key: "X-Content-Type-Options",
+                  value: "nosniff",
+                },
+                {
+                  key: "Referrer-Policy",
+                  value: "strict-origin-when-cross-origin",
+                },
+                {
+                  key: "Permissions-Policy",
+                  value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+                },
+                {
+                  key: "X-XSS-Protection",
+                  value: "1; mode=block",
+                },
+              ],
+            },
+            {
+              source: "/api/:path*",
+              headers: [
+                {
+                  key: "Cache-Control",
+                  value: "no-store, no-cache, must-revalidate, proxy-revalidate",
+                },
+                {
+                  key: "Pragma",
+                  value: "no-cache",
+                },
+                {
+                  key: "Expires",
+                  value: "0",
+                },
+              ],
+            },
+          ];
+        },
+        ...(isMock
+          ? {
+              // Vercel mock demo：无后端，不需要 /api 反代。
+              images: { unoptimized: true },
+            }
+          : {
+              // 开发：把 /api/* 反代到 Go 后端（默认 :8787，可用 AUTOPENTEST_API 覆盖）。
+              async rewrites() {
+                const backend = process.env.AUTOPENTEST_API ?? "http://localhost:8787";
+                return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
+              },
+            }),
+      }),
 };
 
 export default nextConfig;

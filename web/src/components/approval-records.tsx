@@ -57,8 +57,10 @@ function fmtTime(value: string | undefined, ui: UITranslate) {
 function source(row: InterceptApprovalRow, ui: UITranslate) {
   if (row.decision_source) return row.decision_source;
   if (row.rule_id) return "rule";
-  // Persisted legacy prefixes are protocol data, independent of the UI language.
-  return row.reason?.startsWith("[模型]") || row.reason?.startsWith("[Model]") ? "model" : "unknown";
+  // Persisted legacy and localized prefixes are protocol data, independent of the UI language.
+  return row.reason?.startsWith("[模型]") || row.reason?.startsWith("[Model]") || row.reason?.startsWith("[Modelo]")
+    ? "model"
+    : "unknown";
 }
 
 function originLabel(row: InterceptApprovalRow, ui: UITranslate) {

@@ -227,6 +227,26 @@ export const messages = {
     "仅 openai 格式可选。Gemini 的字段名固定为 maxOutputTokens。",
     "Only configurable for the openai format. Gemini uses maxOutputTokens.",
   ],
+  "llm.maxTokensFieldHint.nvidia": [
+    "仅 openai 格式可选。NVIDIA NIM 的字段名固定为 max_tokens。",
+    "Only configurable for the openai format. NVIDIA NIM uses max_tokens.",
+  ],
+  "llm.maxTokensFieldHint.jev": [
+    "仅 openai 格式可选。Jev / System One 使用服务端默认上限。",
+    "Only configurable for the openai format. Jev / System One uses its server default.",
+  ],
+  "llm.validation.modelRequired": [
+    "请填写模型名称（例如：{{example}}）",
+    "Enter a model name (e.g., {{example}})",
+  ],
+  "llm.validation.baseUrlRequired": [
+    "请填写 {{provider}} 的 Base URL",
+    "Enter the Base URL for {{provider}}",
+  ],
+  "llm.validation.apiKeyRequired": [
+    "请填写 {{provider}} 的 API Key",
+    "Enter the API Key for {{provider}}",
+  ],
   "findingsCleanup.button": ["一键清理", "One-click cleanup"],
   "findingsCleanup.title": ["一键清理历史漏洞", "Clean up historical findings"],
   "findingsCleanup.description": [
@@ -266,6 +286,17 @@ export const messages = {
   "traffic.sourceTask": ["任务 #{{id}}", "Task #{{id}}"],
   "traffic.sourceSession": ["对话 {{id}}", "Chat {{id}}"],
   "traffic.sourceHost": ["宿主机", "Host"],
+  "skills.instructionPlaceholder": [
+    "## 执行方法\n\n1. 先探测错误\n2. 区分盲注类型\n\n脚本放 scripts/ 目录。",
+    "## Method\n\n1. Probe for errors first\n2. Identify the blind injection type\n\nPlace scripts in the scripts/ directory.",
+  ],
+  "intercept.denyMessagePlaceholder": ["操作被安全策略阻止", "Action blocked by security policy"],
+  "findingDetail.section.overview": ["概述", "Overview"],
+  "findingDetail.section.impact": ["影响与危害", "Impact & Risk"],
+  "findingDetail.section.affectedScope": ["受影响范围", "Affected scope"],
+  "findingDetail.section.outcome": ["最终结果", "Outcome"],
+  "findingDetail.section.rootCause": ["根因分析", "Root cause analysis"],
+  "findingDetail.section.remediation": ["修复建议", "Remediation"],
 } satisfies Record<string, readonly [string, string]>;
 
 const statuses: Record<string, readonly (readonly [string, string, string])[]> = {

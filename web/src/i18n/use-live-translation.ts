@@ -25,19 +25,19 @@ export function useLiveTranslation() {
 }
 
 /**
- * Traduce uma string inline usada em L(zh, en) chamadas dispersas.
+ * Traduz uma string inline usada em chamadas L(zh, en) dispersas.
  *
- * - locale "pt-BR": consulta o dicionario EN->pt-BR (inlineDictionary);
- *   ausente cai para o ingles (fail-closed, nunca exibe chines).
- * - locale "en": retorna o texto em ingles.
- * - locale "zh-CN": retorna o texto em chines (zh).
+ * - locale "pt-BR": consulta o dicionário EN->pt-BR (inlineDictionary);
+ *   ausente cai para o inglês (fail-closed, nunca exibe chinês).
+ * - locale "en": retorna o texto em inglês.
+ * - locale "zh-CN": retorna o texto em chinês (zh).
  *
- * Templates dinamicos ({{v0}}, {{count}} etc.) sao preservados porque o
- * dicionario e gerado a partir das mesmas strings com placeholders mascarados.
+ * Templates dinâmicos ({{v0}}, {{count}} etc.) são preservados porque o
+ * dicionário é gerado a partir das mesmas strings com placeholders mascarados.
  */
-export function translateInline(zh: string, en: string, locale: AppLocale): string {
+export function translateInline(zh: string, en: string, locale: AppLocale, pt?: string): string {
   if (locale === "en") return en;
   if (locale === "zh-CN") return zh;
-  // pt-BR (padrao): dicionario, fallback em ingles quando nao houver traducao.
-  return inlineDictionary[en] ?? en;
+  // pt-BR (padrao): traducao explicita -> dicionario -> fallback em ingles.
+  return pt ?? inlineDictionary[en] ?? en;
 }

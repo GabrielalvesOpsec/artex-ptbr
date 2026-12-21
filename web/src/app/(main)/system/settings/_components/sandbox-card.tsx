@@ -50,7 +50,7 @@ function ownerHref(c: SandboxContainerInfo): string | null {
 
 export function SandboxCard() {
   const { locale } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
 
   const [status, setStatus] = React.useState<SandboxGlobalStatus | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -164,7 +164,13 @@ export function SandboxCard() {
     setPruning(true);
     try {
       const r = await api.pruneSandboxContainers();
-      toast.success(tInline(`已清理 ${r.removed} 个已停止的沙箱容器`, `Removed ${r.removed} stopped sandbox container(s)`));
+      toast.success(
+        tInline(
+          `已清理 ${r.removed} 个已停止的沙箱容器`,
+          `Removed ${r.removed} stopped sandbox container(s)`,
+          `${r.removed} ${r.removed === 1 ? "contêiner sandbox parado removido" : "contêineres sandbox parados removidos"}`,
+        ),
+      );
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -269,6 +275,7 @@ export function SandboxCard() {
             ? tInline(
                 `已启用 Docker 容器隔离（网络：${status.network}，关闭容器间互通）。每个任务和对话在独立非 root 容器内执行命令、脚本与浏览器。`,
                 `Docker sandbox isolation is active (network: ${status.network}, ICC disabled). Tasks and chat sessions execute tools in isolated non-root containers.`,
+                `O isolamento por contêiner Docker está ativo (rede: ${status.network}, comunicação entre contêineres desativada). Tarefas e sessões de chat executam ferramentas em contêineres isolados sem privilégios de root.`,
               )
             : tInline(
                 "当前为本地执行模式，请在宿主机执行升级脚本切换至沙箱隔离版。",
@@ -421,7 +428,7 @@ export function SandboxCard() {
 
             <div className="space-y-2">
               <div className="text-xs font-medium text-muted-foreground">
-                {tInline(`当前托管容器 (${status.containers.length})`, `Managed Containers (${status.containers.length})`)}
+                {tInline(`当前托管容器 (${status.containers.length})`, `Managed Containers (${status.containers.length})`, `Contêineres gerenciados (${status.containers.length})`)}
               </div>
               {status.containers.length === 0 ? (
                 <div className="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">

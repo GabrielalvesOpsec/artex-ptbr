@@ -1177,10 +1177,12 @@ export interface NotificationDelivery {
 }
 
 // ---- LLM config ----
+export type LLMFormat = "openai" | "anthropic" | "openai-responses" | "gemini" | "nvidia" | "jev";
+
 export interface LLMProfile {
   id: string;
   name: string;
-  format: "openai" | "anthropic" | "openai-responses" | "gemini" | "jev";
+  format: LLMFormat;
   base_url?: string;
   proxy?: string;
   model: string;

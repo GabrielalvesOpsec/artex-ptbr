@@ -90,7 +90,7 @@ export function ProxyRouteFields({
   idPrefix?: string;
 }) {
   const { locale } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
 
   const enabledPoolEntries = React.useMemo(() => proxyPool.filter((p) => p.enabled), [proxyPool]);
   const poolSelection = value.proxy_pool_id ? value.proxy_pool_id : "__custom__";
@@ -127,6 +127,7 @@ export function ProxyRouteFields({
             {tInline(
               `代理池（自动轮换 · ${enabledPoolEntries.length} 个可用节点）`,
               `Proxy pool (auto-rotate · ${enabledPoolEntries.length} enabled)`,
+              `Pool de proxies (rotação automática · ${enabledPoolEntries.length} ${enabledPoolEntries.length === 1 ? "ativo" : "ativos"})`,
             )}
           </SelectItem>
           <SelectItem value="proxy">{tInline("指定代理（代理池节点 / 自定义 URL）", "Specific proxy (pool node / custom URL)")}</SelectItem>
@@ -178,7 +179,7 @@ export function ProxyRouteFields({
               value={value.proxy_url}
               disabled={disabled}
               onChange={(e) => onChange({ mode: "proxy", proxy_pool_id: "", proxy_url: e.target.value })}
-              placeholder="socks5://127.0.0.1:1080 或 http://user:pass@host:8080"
+              placeholder={tInline("socks5://127.0.0.1:1080 或 http://user:pass@host:8080", "socks5://127.0.0.1:1080 or http://user:pass@host:8080")}
               className={compact ? "h-8 font-mono text-xs" : "h-9 font-mono text-xs"}
             />
           ) : null}
@@ -200,7 +201,7 @@ export function ContainerProxyControlSection({
   onSaved?: () => void;
 }) {
   const { locale, liveT } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
 
   const [loading, setLoading] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -304,7 +305,7 @@ export function ContainerProxyControlSection({
         proxyPool={proxyPool}
         compact
         disabled={loading || saving}
-        inheritLabel={tInline(`继承全局 (${globalDisplay})`, `Inherit global (${globalDisplay})`)}
+        inheritLabel={tInline(`继承全局 (${globalDisplay})`, `Inherit global (${globalDisplay})`, `Herdar global (${globalDisplay})`)}
         idPrefix={`container-proxy-${scope}-${ownerId}`}
       />
 
@@ -336,7 +337,7 @@ export function TaskProxyPopoverControl({
   onUpdated?: () => void;
 }) {
   const { locale } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
   const [open, setOpen] = React.useState(false);
 
   const mode = normalizeProxyMode(proxyRoute?.mode);
@@ -380,7 +381,7 @@ export function TaskProxyPopoverControl({
         <PopoverHeader>
           <PopoverTitle className="flex items-center gap-1.5 text-sm">
             <RouteIcon className="size-4" />
-            {tInline(`任务 #${taskId} 出口代理`, `Task #${taskId} Egress Proxy`)}
+            {tInline(`任务 #${taskId} 出口代理`, `Task #${taskId} Egress Proxy`, `Proxy de saída da tarefa #${taskId}`)}
           </PopoverTitle>
           <PopoverDescription className="text-xs">
             {tInline(

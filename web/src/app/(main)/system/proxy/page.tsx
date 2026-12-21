@@ -43,7 +43,7 @@ import { useEgressIp } from "../../_components/egress-ip-banner";
 import { ContainerRoutesTab } from "./_components/container-routes-tab";
 export default function ProxyEgressPage() {
   const { t, locale } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
 
   const [loaded, setLoaded] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -473,6 +473,7 @@ export default function ProxyEgressPage() {
               {tInline(
                 `生效黑名单 ${enabledCustomCount + activeSyncedCount} 条`,
                 `${enabledCustomCount + activeSyncedCount} active block rule(s)`,
+                `${enabledCustomCount + activeSyncedCount} ${enabledCustomCount + activeSyncedCount === 1 ? "regra de bloqueio ativa" : "regras de bloqueio ativas"}`,
               )}
             </Badge>
           </div>
@@ -502,24 +503,26 @@ export default function ProxyEgressPage() {
         <TabsList>
           <TabsTrigger value="pool" className="gap-1.5">
             <RadioTowerIcon className="size-3.5" />
-            {tInline(`代理池与出口 (${proxyPool.length})`, `Proxy Pool (${proxyPool.length})`)}
+            {tInline(`代理池与出口 (${proxyPool.length})`, `Proxy Pool (${proxyPool.length})`, `Pool de proxies (${proxyPool.length})`)}
           </TabsTrigger>
           <TabsTrigger value="blacklist" className="gap-1.5">
             <ShieldBanIcon className="size-3.5" />
             {tInline(
               `出口黑名单 (${enabledCustomCount + activeSyncedCount})`,
               `Egress Blacklist (${enabledCustomCount + activeSyncedCount})`,
+              `Lista de bloqueio (${enabledCustomCount + activeSyncedCount})`,
             )}
           </TabsTrigger>
           <TabsTrigger value="events" className="gap-1.5">
             <ShieldAlertIcon className="size-3.5" />
-            {tInline(`拦截记录 (${blacklist.events.length})`, `Block Events (${blacklist.events.length})`)}
+            {tInline(`拦截记录 (${blacklist.events.length})`, `Block Events (${blacklist.events.length})`, `Eventos bloqueados (${blacklist.events.length})`)}
           </TabsTrigger>
           <TabsTrigger value="routes" className="gap-1.5">
             <RouteIcon className="size-3.5" />
             {tInline(
               `容器路由与网关 (${routesState?.routes.length ?? 0})`,
               `Container Routes (${routesState?.routes.length ?? 0})`,
+              `Rotas de contêineres (${routesState?.routes.length ?? 0})`,
             )}
           </TabsTrigger>
         </TabsList>
@@ -1005,6 +1008,7 @@ export default function ProxyEgressPage() {
                     {tInline(
                       `管理资产拦截 (${blacklist.synced_rules.length})`,
                       `Asset Rules (${blacklist.synced_rules.length})`,
+                      `Regras de ativos (${blacklist.synced_rules.length})`,
                     )}
                     <ExternalLinkIcon className="size-3.5" />
                   </Link>
@@ -1151,6 +1155,7 @@ export default function ProxyEgressPage() {
                 {tInline(
                   `已联动的全局资产拦截规则 (${blacklist.synced_rules.length} 条，只读预览)`,
                   `Synced Global Asset Intercept Rules (${blacklist.synced_rules.length}, read-only)`,
+                  `Regras globais de interceptação de ativos sincronizadas (${blacklist.synced_rules.length}, somente leitura)`,
                 )}
               </summary>
               <div className="mt-3 divide-y rounded-md border">

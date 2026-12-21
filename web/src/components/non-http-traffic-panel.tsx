@@ -108,7 +108,7 @@ export function NonHTTPTrafficPanel({
   onEnableStoreErrorTraffic?: () => void;
 }) {
   const { locale } = useLiveTranslation();
-  const tInline = (zh: string, en: string) => translateInline(zh, en, locale);
+  const tInline = (zh: string, en: string, pt?: string) => translateInline(zh, en, locale, pt);
   const formatUpstream = (raw?: string) => (!raw || raw === "direct" ? tInline("直连", "Direct") : raw);
 
   const [page, setPage] = React.useState(0);
@@ -208,10 +208,10 @@ export function NonHTTPTrafficPanel({
     try {
       if (mode === "flows") {
         const res = await api.deleteTrafficFlows(taskId);
-        toast.success(tInline(`已清空 ${res.deleted} 条 TCP/UDP 流记录`, `Cleared ${res.deleted} TCP/UDP flow records`));
+        toast.success(tInline(`已清空 ${res.deleted} 条 TCP/UDP 流记录`, `Cleared ${res.deleted} TCP/UDP flow records`, `${res.deleted} registros de fluxo TCP/UDP limpos`));
       } else {
         const res = await api.deleteTrafficDNS(taskId);
-        toast.success(tInline(`已清空 ${res.deleted} 条 DNS 查询记录`, `Cleared ${res.deleted} DNS query records`));
+        toast.success(tInline(`已清空 ${res.deleted} 条 DNS 查询记录`, `Cleared ${res.deleted} DNS query records`, `${res.deleted} registros de consulta DNS limpos`));
       }
       setPage(0);
       await load();
@@ -319,7 +319,7 @@ export function NonHTTPTrafficPanel({
         </Select>
 
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-muted-foreground text-xs tabular-nums">{tInline(`共 ${total} 条`, `${total} records`)}</span>
+          <span className="text-muted-foreground text-xs tabular-nums">{tInline(`共 ${total} 条`, `${total} records`, `${total} ${total === 1 ? "registro" : "registros"}`)}</span>
           <Button size="sm" variant="outline" className="h-8" onClick={() => void load()} disabled={loading}>
             <RefreshCwIcon className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} />
             {tInline("刷新", "Refresh")}
@@ -516,7 +516,7 @@ export function NonHTTPTrafficPanel({
 
       {/* Pagination */}
       <div className="flex items-center justify-between text-muted-foreground text-xs">
-        <span>{tInline(`第 ${page + 1} / ${pageCount} 页`, `Page ${page + 1} / ${pageCount}`)}</span>
+        <span>{tInline(`第 ${page + 1} / ${pageCount} 页`, `Page ${page + 1} / ${pageCount}`, `Página ${page + 1} / ${pageCount}`)}</span>
         <div className="flex items-center gap-1">
           <Button
             variant="outline"

@@ -27,7 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
+import type { LLMFormat, LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
@@ -50,12 +50,55 @@ const MAX_TOKENS_FIELDS = (ui: UITranslate): { value: string; label: string }[] 
   { value: "max_completion_tokens", label: "max_completion_tokens" },
 ];
 // 另外几种格式各自定死了字段名，选项对它们无意义，说明文案里直接讲清楚。
-const MAX_TOKENS_FIELD_HINTS = (ui: UITranslate): Record<string, string> => ({
+const MAX_TOKENS_FIELD_HINTS = (ui: UITranslate): Record<LLMFormat, string> => ({
   openai: ui("screen.8565b2d7398535"),
   anthropic: ui("screen.55138cdb37fe16"),
   "openai-responses": ui("screen.82b05dbd905574"),
   gemini: ui("llm.maxTokensFieldHint.gemini"),
+  nvidia: ui("llm.maxTokensFieldHint.nvidia"),
+  jev: ui("llm.maxTokensFieldHint.jev"),
 });
+const PROVIDER_META: Record<
+  LLMFormat,
+  { label: string; modelPlaceholder: string; baseUrlPlaceholder: string; hasDefaultBaseUrl: boolean }
+> = {
+  anthropic: {
+    label: "Anthropic",
+    modelPlaceholder: "claude-opus-4-8",
+    baseUrlPlaceholder: "https://api.anthropic.com",
+    hasDefaultBaseUrl: true,
+  },
+  openai: {
+    label: "OpenAI",
+    modelPlaceholder: "gpt-5",
+    baseUrlPlaceholder: "https://api.openai.com/v1",
+    hasDefaultBaseUrl: true,
+  },
+  "openai-responses": {
+    label: "OpenAI (Responses API)",
+    modelPlaceholder: "gpt-5",
+    baseUrlPlaceholder: "https://api.openai.com/v1",
+    hasDefaultBaseUrl: true,
+  },
+  gemini: {
+    label: "Google Gemini",
+    modelPlaceholder: "gemini-2.5-pro",
+    baseUrlPlaceholder: "https://generativelanguage.googleapis.com/v1beta",
+    hasDefaultBaseUrl: true,
+  },
+  nvidia: {
+    label: "NVIDIA NIM",
+    modelPlaceholder: "nvidia/nemotron-3-super-120b-a12b",
+    baseUrlPlaceholder: "https://integrate.api.nvidia.com/v1",
+    hasDefaultBaseUrl: true,
+  },
+  jev: {
+    label: "Jev / System One",
+    modelPlaceholder: "jev-latest",
+    baseUrlPlaceholder: "https://api.typesafe.ai",
+    hasDefaultBaseUrl: true,
+  },
+};
 const EFFORT_LEVELS = (ui: UITranslate): { value: string; label: string }[] => [
   { value: NONE, label: ui("screen.d703a9bcd8b626") },
   { value: "low", label: "low" },
@@ -326,9 +369,7 @@ function ProfileSheet({
 
   const isNew = !profile;
   const [name, setName] = React.useState("");
-  const [format, setFormat] = React.useState<"anthropic" | "openai" | "openai-responses" | "gemini" | "jev">(
-    "anthropic",
-  );
+  const [format, setFormat] = React.useState<LLMFormat>("anthropic");
   const [model, setModel] = React.useState("");
   const [baseUrl, setBaseUrl] = React.useState("");
   const [proxy, setProxy] = React.useState("");
@@ -361,6 +402,7 @@ function ProfileSheet({
       profile?.format === "openai" ||
         profile?.format === "openai-responses" ||
         profile?.format === "gemini" ||
+        profile?.format === "nvidia" ||
         profile?.format === "jev"
         ? profile.format
         : "anthropic",
@@ -408,16 +450,30 @@ function ProfileSheet({
     }
   }
 
+  const providerMeta = PROVIDER_META[format];
+
   async function testConnection() {
     if (testing) return;
+    if (!model.trim()) {
+      toast.error(ui("llm.validation.modelRequired", { example: providerMeta.modelPlaceholder }));
+      return;
+    }
+    if (!providerMeta.hasDefaultBaseUrl && !baseUrl.trim()) {
+      toast.error(ui("llm.validation.baseUrlRequired", { provider: providerMeta.label }));
+      return;
+    }
+    if (isNew && !apiKey.trim()) {
+      toast.error(ui("llm.validation.apiKeyRequired", { provider: providerMeta.label }));
+      return;
+    }
     setTesting(true);
     try {
       // 用配置实际会跑的思考参数来测，这样不支持该字段的模型在这里就失败，
       // 而不是等到跑任务时才炸。传 profile id：Key 输入框留空时用已存的 Key。
       const r = await api.testLLM(
         format,
-        model,
-        baseUrl,
+        model.trim(),
+        baseUrl.trim(),
         apiKey,
         proxy,
         toStore(thinkingType),
@@ -515,7 +571,7 @@ function ProfileSheet({
               <Select
                 value={format}
                 onValueChange={(v) => {
-                  const next = v as "anthropic" | "openai" | "openai-responses" | "gemini" | "jev";
+                  const next = v as LLMFormat;
                   setFormat(next);
                   if (next === "jev" && !model.trim()) setModel("jev-latest");
                 }}
@@ -528,6 +584,7 @@ function ProfileSheet({
                   <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
                   <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
                   <SelectItem value="gemini">Google Gemini</SelectItem>
+                  <SelectItem value="nvidia">NVIDIA (NIM / API Catalog)</SelectItem>
                   <SelectItem value="jev">{ui("screen.1959e996efa50a")}</SelectItem>
                 </SelectContent>
               </Select>
@@ -540,7 +597,7 @@ function ProfileSheet({
               <Input
                 id="p-model"
                 className="font-mono"
-                placeholder={format === "gemini" ? "gemini-2.5-pro" : "claude-opus-4-8"}
+                placeholder={providerMeta.modelPlaceholder}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
               />
@@ -582,7 +639,7 @@ function ProfileSheet({
             {format === "jev" && (
               <p className="text-muted-foreground text-xs">
                 {ui("screen.2b226df50885ba")}
-                <code className="font-mono">jev-latest</code>。
+                <code className="font-mono">jev-latest</code>.
               </p>
             )}
           </div>
@@ -592,9 +649,7 @@ function ProfileSheet({
             <Input
               id="p-base-url"
               className="font-mono"
-              placeholder={
-                format === "gemini" ? "https://generativelanguage.googleapis.com/v1beta" : "https://api.openai.com/v1"
-              }
+              placeholder={providerMeta.baseUrlPlaceholder}
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
             />

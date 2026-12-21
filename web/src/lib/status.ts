@@ -36,7 +36,7 @@ const intent: Record<string, StatusMeta> = {
   running: { label: "Em execução", tone: "blue" },
   paused: { label: "Pausado", tone: "amber" },
   done: { label: "Concluído", tone: "green" },
-  blocked: { label: "Bloqueado", tone: "red" },
+  blocked: { label: "Erro de execução", tone: "red" },
   exhausted: { label: "Orçamento esgotado", tone: "violet" },
   stopped: { label: "Interrompido", tone: "slate" },
   deleted: { label: "Excluído", tone: "slate" },
@@ -49,11 +49,11 @@ const task: Record<string, StatusMeta> = {
   paused: { label: "Pausado", tone: "amber" },
   done: { label: "Concluído", tone: "green" },
   failed: { label: "Falhou", tone: "red" },
-  timeout: { label: "Esgotado", tone: "amber" },
+  timeout: { label: "Tempo esgotado", tone: "amber" },
 };
 
 const severity: Record<string, StatusMeta> = {
-  critical: { label: "Crítico", tone: "rose" },
+  critical: { label: "Crítica", tone: "rose" },
   high: { label: "Alta", tone: "red" },
   medium: { label: "Média", tone: "amber" },
   low: { label: "Baixa", tone: "slate" },

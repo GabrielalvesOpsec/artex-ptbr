@@ -421,7 +421,7 @@ export function renderAnnualShareCardDataURL(report: AnnualReport, opts: RenderA
     drawTile(0, rx, 44, 456, 250, 26);
     ctx.fillStyle = tileSub[0];
     ctx.font = `800 15px ${fontSans}`;
-    ctx.fillText(pick("发现漏洞", "FINDINGS", "Descobertas", locale), rx + 26, 80);
+    ctx.fillText(pick("发现漏洞", "FINDINGS", "Achados", locale), rx + 26, 80);
 
     ctx.fillStyle = tileText[0];
     ctx.font = `900 76px ${fontHeavy}`;
@@ -689,7 +689,7 @@ export function buildAnnualMarkdownSummary(
     lines.push(`- **Segmento e persona**: ${rankLabel} · ${personaLabel}`);
     lines.push(`- **Dias ativos / Maior sequência**: ${report.rhythm.active_days} dias / ${report.rhythm.longest_streak} dias seguidos`);
     lines.push(`- **Mês mais produtivo**: ${bestMonth}`);
-    lines.push(`- **Descobertas**: ${report.findings.total} total (Crítica ${report.findings.critical} / Alta ${report.findings.high} / Média ${report.findings.medium} / Baixa ${report.findings.low})`);
+    lines.push(`- **Achados**: ${report.findings.total} total (Crítica ${report.findings.critical} / Alta ${report.findings.high} / Média ${report.findings.medium} / Baixa ${report.findings.low})`);
     lines.push(`- **Verificação e retestes**: Confirmado ${report.findings.confirmed}, Corrigido ${report.findings.fixed}, Retestes ${report.findings.retests_total} (${report.findings.retests_fixed} verificados como corrigidos)`);
     lines.push(`- **Tarefas e exploração**: ${report.tasks.total} tarefas (${report.tasks.completed} concluídas), ${hours} tempo de execução ativo, ${formatCompactNumber(report.tasks.exploration_nodes)} nós de exploração`);
     lines.push(`- **Ativos cobertos**: ${formatCompactNumber(report.assets.total)}`);
